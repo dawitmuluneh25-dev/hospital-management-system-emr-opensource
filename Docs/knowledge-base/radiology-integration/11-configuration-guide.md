@@ -1,0 +1,120 @@
+# Configuration guide
+
+Where each setting lives, who owns it, and what must never be committed. **No secret values appear in
+this document or this pack** — only key names and their purpose.
+
+## 1. Configuration surfaces
+
+| Surface | File / store | Owner | In this pack? |
+|---|---|---|---|
+| Web app settings | `Code/Websites/DanpheEMR/appsettings.json` (+ `App.config`) | EMR deployment | **No** — contains live credentials; key names only below |
+| Runtime parameters | `CORE_CFG_Parameters` table, read through each DbContext's parameter entity | EMR deployment / hospital admin | No |
+| Feature flags | same table, plus `appsettings.json` booleans | EMR deployment | No |
+| Gateway settings | RIG `appsettings.json` (new) | Integration operator | No — created with the RIG |
+| Endpoint registry | `RAD_INT_Endpoint` table (new, additive) | Radiology admin | No |
+| Secrets | Windows certificate store (thumbprint referenced by config) or a parameter row | IT security | No |
+| Connection strings | `appsettings.json`, password optionally encrypted and decrypted at startup | EMR deployment | No |
+
+## 2. EMR `appsettings.json` — key names and purpose
+
+| Key | Purpose | Sensitive |
+|---|---|---|
+| `Connectionstring` | EMR database | **Yes** |
+| `ConnectionStringAdmin` | Admin database (audit sink, RBAC) | **Yes** |
+| `ConnectionStringPACSServer` | PACS database (`DCM_*`) | **Yes** |
+| `JwtTokenConfig` (`JwtKey`, `JwtAudience`, `JwtIssuer`, `JwtValidMinutes`) | User session token; valid minutes is 1440 by design | **Yes** (key) |
+| `IsAuditEnable` | Master switch for Audit.NET; currently `true` | No |
+| `FileStorageRelativeLocation` | Upload root relative to `wwwroot` | No |
+| `ApplicationVersionNum` | Build/version label (`CMH_V3.11.11`) | No |
+| `ngbuildpath` | Where the SPA build output is served from | No |
+| `LISDataBaseUrl` | External LIS service (`http://localhost:51422/`); not part of this repository | No |
+| `CacheExpirationMinutes` | Cache lifetime | No |
+| `highlightAbnormalLabResult` | Lab UI behaviour | No |
+| `EnableDirectFonePay`, `EnableFewaPay` | Payment feature flags | No |
+| `DemoEnvironment.IsDemoEnvironment` | Demo-mode flag | No |
+| `environment.isdevelopment` | Enables Swagger, node_modules file server, dev error page | No |
+| `GoogleDriveFileUpload.*` | Drive upload credentials and paths | **Yes** (service-account key path) |
+
+Any change to these in a radiology phase is a red flag: this table exists so a reviewer can see that
+the integration adds new keys rather than editing existing ones.
+
+## 3. New configuration the integration introduces
+
+| Item | Where | Notes |
+|---|---|---|
+| `IntegrationTokenConfig` (`Issuer`, `Audience`, `SigningKey`, `LifetimeMinutes`) | `appsettings.json` + `MyConfiguration` | **Separate from `JwtTokenConfig`**: machine tokens must never be signed with the user JWT key |
+| Radiology feature flags | `CORE_CFG_Parameters`, group `Radiology` | One flag per phase path; **default off**; read through the module's parameter entity |
+| PACS/RIS credentials | parameter row in group `Radiology`, or DPAPI-protected RIG setting | Never in `appsettings.json`, never in the repo |
+| Endpoints, AE titles, TLS choice | `RAD_INT_Endpoint` rows | Data, not config: changeable without a deploy, auditable |
+| Certificate thumbprints | RIG `appsettings.json` | Reference only — the certificate stays in `LocalMachine\My` |
+| Backoff, queue-age alert thresholds, retention days | RIG `appsettings.json` | Documented in the runbook |
+
+## 4. Network and ports
+
+| Surface | Port | Exposure | Control |
+|---|---|---|---|
+| DICOM SCP (C-STORE, MWL C-FIND) | 11112 (TLS) | Modality VLAN only | AE-title allowlist + IP allowlist |
+| DICOMweb (QIDO/WADO/STOW) | 8443 (HTTPS) | Viewer network only | Bearer viewer token, study-scoped |
+| HL7 MLLP | 2575 (TLS) | RIS/HIS host only | IP allowlist + registered `MSH-3/4` |
+| Admin/health (`/health`, `/metrics`) | 8081 | Localhost/ops only | No public exposure |
+
+Outbound from the RIG: PACS (DIMSE and/or HTTPS), RIS, and the EMR's HTTPS API. Every rule needs a
+matching entry in the AE-title ↔ IP matrix before Phase 2.
+
+## 5. Certificates
+
+- TLS 1.2+ everywhere: HTTPS for APIs, DICOM TLS (PS3.15) for modalities and PACS, MLLP over TLS for HL7.
+- One certificate per endpoint class, in the Windows certificate store, referenced by thumbprint.
+- Rotation is a runbook step; the RIG must reload without a rebuild.
+- A client certificate is added only if the PACS conformance statement demands mutual TLS.
+
+## 6. Local bootstrap (reusable summary)
+
+The environment-specific report is deliberately not in this pack; what is reusable, without hostnames
+or account names:
+
+```powershell
+# 1. Server toolchain — SDK pinned by Code/Solutions/global.json
+#    dotnet-install.ps1 -Version 8.0.302 -InstallDir "%USERPROFILE%\.dotnet" -NoPath
+
+# 2. NuGet restore (projects use packages.config, not PackageReference)
+nuget.exe restore Code\Solutions\DanpheEMR.sln -PackagesDirectory Code\Solutions\packages -NonInteractive
+
+# 3. net461 reference assemblies without the admin-only Developer Pack
+nuget.exe install Microsoft.NETFramework.ReferenceAssemblies.net461 -Version 1.0.3 -OutputDirectory <dir> -ExcludeVersion
+dotnet build Code\Solutions\DanpheEMR.sln -v m "/p:TargetFrameworkRootPath=<dir>\build\"
+
+# 4. SPA
+cd Code\Websites\DanpheEMR\wwwroot\DanpheApp
+npm install --legacy-peer-deps --no-audit --no-fund      # peer range is unsatisfiable without this
+$env:NODE_OPTIONS='--openssl-legacy-provider'            # Angular CLI 7 uses Webpack 4 / MD4
+ng build
+
+# 5. Run — from the project folder, not from bin\
+$env:ASPNETCORE_ENVIRONMENT='development'
+dotnet run --no-build --no-launch-profile --project Code\Websites\DanpheEMR\DanpheEMR.csproj
+```
+
+Environment quirks worth knowing before spending time on them:
+
+- `bin\Debug\net461\DanpheEMR.exe` cannot be run directly: `node_modules` is not copied and
+  `Startup.Configure` throws on the missing dev file-server path. Use the content-root command above.
+- `Properties/launchSettings.json` defines only an IIS Express profile; without Visual Studio, Kestrel
+  is the path.
+- Database: restore the vendor `.bak` (three files, including a FILESTREAM group) and run the admin SQL
+  script batch by batch; FILESTREAM level 2 needs the minifilter driver, the registry keys and a Windows
+  share name. `Database/CleanUpScript.sql` is destructive — never run it against a real database.
+- The shipped backup may carry an expired `SoftwareLicense` row in `CORE_CFG_Parameters` (group
+  `TenantMgnt`), in which case login redirects to `/Account/LicenseExpired`. That is vendor data, not a
+  code defect: the remedy is a licence issued by the vendor, not a workaround.
+- Third-party restore reports known-vulnerable transitive packages (`System.Text.Encodings.Web` 4.3.1,
+  `Microsoft.AspNetCore.Http` 1.1.2, `Newtonsoft.Json` 11.x, `System.Net.Http` 4.3.x). Upgrading them is
+  its own task and outside this project.
+
+## 7. Never commit
+
+`appsettings.json` values, connection strings, JWT or integration signing keys, certificate private
+keys, PACS/RIS credentials, `credentials.json` for cloud upload, database backups (`*.bak`, now ignored
+at the root), `bin/`, `obj/`, `packages/`, `node_modules/`, `dist/`, logs, and any file containing
+patient data. `appsettings.json` is tracked in this repository — treat every edit to it as a potential
+secret leak and review the diff before committing.
