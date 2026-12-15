@@ -10,7 +10,7 @@ repository file, so the copy hash equals the source hash).
 
 | File | Type | Source in repository | Bytes | SHA-256 (first 12) |
 |---|---|---|---|---|
-| `00-handoff.md` | authored | — | 23,251 | — |
+| `00-handoff.md` | authored | — | 34,691 | — |
 | `01-project-requirements.md` | authored | — | 5,860 | — |
 | `02-implementation-plan.md` | snapshot | `Docs/Radiology-Integration-Implementation-Plan.md` | 55,453 | `BBBEDCB67B83` |
 | `03-repository-and-stack-context.md` | authored | — | 9,486 | — |
@@ -24,7 +24,7 @@ repository file, so the copy hash equals the source hash).
 | `11-configuration-guide.md` | authored | — | 7,464 | — |
 | `12-decision-log.md` | authored | — | 6,401 | — |
 | `13-glossary.md` | authored | — | 6,533 | — |
-| `README.md` | authored | — | 6,252 | — |
+| `README.md` | authored | — | 6,327 | — |
 | `MANIFEST.md` | authored | — | — | — |
 
 Total: 8 snapshots, 8 authored documents. Every snapshot hash above was confirmed equal to its source
@@ -38,7 +38,7 @@ hash at the time of creation.
 | `…/Dev_DanpheEMR_INT1.zip` | Same content, 30.89 MB; tracked in the repo, deliberately not duplicated here |
 | `Code/Websites/DanpheEMR/appsettings.json` | Live connection strings, JWT signing key, third-party keys. Keys are documented by name in `11-configuration-guide.md` |
 | `Code/Websites/DanpheEMR/App.config` | Same class of content |
-| `LOCAL_DEV_SETUP.md` | Hostnames, local account names, filesystem paths and a licence-remediation procedure; reusable parts summarised in `11-configuration-guide.md` |
+| `LOCAL_DEV_SETUP.md` | Hostnames, local account names, filesystem paths and a licence-remediation procedure; reusable parts summarised in `11-configuration-guide.md`. Moved out of the repository during the cleanup pass and ignored there |
 | `bin/`, `obj/`, `packages/`, `node_modules/`, `dist/` | Generated output; `.gitignore` rules `bin`, `obj`, `packages`, `node_modules/` (Angular `dist` is covered by the nested `wwwroot/DanpheApp/.gitignore`) |
 | `Logs/`, `*.log` | Generated; `.gitignore` rule `*.log` |
 | `Code/Websites/DanpheEMR/DanpheEmrAPI.xml` | Build by-product, untracked |
@@ -81,3 +81,7 @@ foreach ($k in $map.Keys) {
 - Authored documents change when requirements or decisions change; `12-decision-log.md` is the entry
   point for any such change.
 - The pack is intended to be uploaded as a whole; partial uploads lose the cross-references.
+
+
+
+

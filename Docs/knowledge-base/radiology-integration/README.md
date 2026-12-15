@@ -49,7 +49,7 @@ mapping is in `MANIFEST.md`.
 |---|---|
 | `Database/2. EMR-Db/…/Dev_DanpheEMR_INT1.bak` (189.62 MB) and its `.zip` | Vendor database backup: patient data, far too large, and now covered by the repo's `*.bak` rule |
 | `Code/Websites/DanpheEMR/appsettings.json` | Contains live connection strings, a JWT signing key and third-party API keys. Only key *names* appear in `11-configuration-guide.md` |
-| `LOCAL_DEV_SETUP.md` | Machine-specific setup report: hostnames, local account names, filesystem paths, and a software-licence remediation procedure. Its reusable parts (build/run commands, toolchain quirks) are summarised in `11-configuration-guide.md` without any of that |
+| `LOCAL_DEV_SETUP.md` | Machine-specific setup report: hostnames, local account names, filesystem paths, and a software-licence remediation procedure. Moved out of the repository during the cleanup pass and now ignored there; its reusable parts (build/run commands, toolchain quirks) are summarised in `11-configuration-guide.md` without any of that |
 | `bin/`, `obj/`, `packages/`, `node_modules/`, `dist/`, `Logs/` | Generated output; ignored by `.gitignore` (`bin`, `obj`, `packages`, `node_modules/`) |
 | `DanpheEmrAPI.xml` | Build by-product (XML documentation emit), untracked |
 | `Print/`, `Flow_diagrams/`, images, PDFs, vendor manuals | Not needed to execute the integration work; large binaries with no retrieval value here |

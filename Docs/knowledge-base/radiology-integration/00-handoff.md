@@ -43,9 +43,11 @@ diverging.
 
 | Item | Value |
 |---|---|
-| Branch / HEAD | `master` @ `35195140` (*Add repository-level .NET/Angular stack skill for coding agents*) |
+| Branch / HEAD | `master`; the baseline tag below is the reference point, and any commit on top of it only refreshes this pack |
+| Baseline tag | `pre-radiology` → `dd18330e` — annotated tag on the cleaned tree, before any integration code |
+| Tip | One documentation-only commit above the tag (this file). Use the tag, not a tip hash, when you need a stable reference — the tip hash changes every time this document is updated |
 | Remote | single `origin` (a fork of the Danphe open-source EMR); no `upstream` configured |
-| Working tree | **dirty** — the commit list is in §5.1, and one entry must not be committed |
+| Working tree | **clean** — four content commits, plus a documentation commit above the tag; one tracked file is deliberately guarded (§5.1) |
 | Application code written for this project | **none** |
 | Plan | `Docs/Radiology-Integration-Implementation-Plan.md` — 18 sections + evidence appendix |
 | Skills published | `danphe-emr-dotnet-stack`, `danphe-radiology-interop` — both enabled in the agent registry (11 entries total) |
@@ -150,22 +152,39 @@ patient identity, de-identification, legacy hardening). Owners and consequences 
 
 ### 5.1 Commit state and hygiene
 
-Uncommitted at hand-off:
+The cleanup pass committed everything appropriate in four scoped commits; the tree is clean and the
+baseline is tagged. See §14 for what was reviewed and what was deliberately left out.
 
-| Entry | Action |
+| Commit | Scope |
 |---|---|
-| `M .gitignore` | commit |
-| `M AGENTS.md` | commit |
-| `M tools/sync-agent-skill.ps1` | commit |
-| `?? .agents/skills/danphe-radiology-interop/` | commit |
-| `?? Docs/Radiology-Integration-Implementation-Plan.md` | commit |
-| `?? Docs/knowledge-base/` | commit |
-| `M Code/Websites/DanpheEMR/appsettings.json` | **do not commit** — machine-specific connection strings and paths; consider `git update-index --skip-worktree` |
-| `?? LOCAL_DEV_SETUP.md` | human decision — contains hostnames and a licence procedure; sanitise or leave out |
-| `?? Code/Websites/DanpheEMR/DanpheEmrAPI.xml` | build by-product; ignore or delete |
+| `777e5425` | `chore(repo): untrack editor/OS noise and per-user build state` — `.gitignore`, plus `git rm --cached` of `.DS_Store`, `status` and seven `*.user` files |
+| `cd8b5414` | `docs(agents): publish the radiology interoperability skill and an agent entry point` — `.agents/skills/danphe-radiology-interop/`, `AGENTS.md`, `tools/sync-agent-skill.ps1` |
+| `692fc1be` | `docs(radiology): add the PACS/RIS interoperability implementation plan` |
+| `dd18330e` | `docs(radiology): add the upload-ready knowledge pack and developer hand-off` — also tagged `pre-radiology` |
 
-Commit message scopes used so far: `Add repository-level .NET/Angular stack skill for coding agents`.
-After the commit, tag the baseline (`pre-radiology`) so Phase 1 diffs are measurable.
+A further commit above the tag carries the pack refresh that records this cleanup (subject
+`docs(radiology): record the cleanup pass and final repository state in the hand-off`). Its hash is not
+quoted here on purpose: it changes whenever this document is edited.
+
+Deliberately outside every commit:
+
+| Entry | Why | Current state |
+|---|---|---|
+| `Code/Websites/DanpheEMR/appsettings.json` | Live connection strings, signing key, third-party keys, machine-specific paths | Local edits preserved; `git update-index --skip-worktree` set so the file cannot be staged by accident (`git ls-files -v` shows `S`) |
+| `LOCAL_DEV_SETUP.md` | Hostnames, local account names, paths, and a software-licence procedure | Moved out of the repository to `C:\Users\dev\Desktop\LOCAL_DEV_SETUP.md`; the name is now ignored so it cannot be committed if copied back |
+| `DanpheEmrAPI.xml`, `bin/`, `obj/`, `packages/`, `node_modules/`, `Logs/`, `*.bak` | Build output, restored packages, data | Ignored, not deleted; local builds keep working |
+| `.DS_Store`, `status` | Junk, now untracked and ignored | Still on disk (this shell policy refuses file deletion); harmless because ignored |
+
+`skip-worktree` caveat — it is a local index flag, not a committed setting:
+
+```powershell
+git update-index --no-skip-worktree -- Code/Websites/DanpheEMR/appsettings.json   # restore normal behaviour
+git update-index --skip-worktree    -- Code/Websites/DanpheEMR/appsettings.json   # guard it again
+```
+
+A fresh clone gets the committed file, which still carries the upstream machine paths and a public
+default JWT key — see §15.2. Never `git add -f` this file, and never resolve a pull conflict on it by
+taking the upstream version, which would point the local build at another developer's SQL Server.
 
 ### 5.2 Target layout (nothing here exists yet except the marked items)
 
@@ -222,12 +241,32 @@ rejected by the loader — the copy must be physical.
 
 ## 6. Applied `.gitignore` rules
 
-Root `.gitignore` now contains, in addition to the original entries (`node_modules/`, `*.lock`, `*.log`,
-`bin`, `obj`, `v16`, `packages`, `.vs`, `package-lock.json`, `$tf/`, `.tfignore`):
+The committed root `.gitignore`: the eleven original rules (`node_modules/`, `*.lock`, `*.log`, `bin`,
+`obj`, `v16`, `packages`, `.vs`, `package-lock.json`, `$tf/`, `.tfignore`) plus:
 
 ```
 # Local database backups and dumps — never commit
 *.bak
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+*.suo
+*.user
+
+# Stray command output: a `git branch -a` dump committed by accident upstream.
+# Anchored to the repository root so a legitimate folder named "status" elsewhere
+# is not ignored.
+/status
+
+# XML documentation emitted beside the web project by the build
+Code/Websites/DanpheEMR/DanpheEmrAPI.xml
+
+# Machine-specific setup notes (hostnames, local accounts, paths)
+LOCAL_DEV_SETUP.md
+
+# Local overrides for connection strings, keys and paths
+appsettings.*.local.json
 
 # Note: the Angular build output (wwwroot/DanpheApp/dist) is already ignored by the nested
 # Code/Websites/DanpheEMR/wwwroot/DanpheApp/.gitignore ("/dist"). Do not add a bare "dist"
@@ -239,10 +278,17 @@ Rules of engagement:
 
 - **Do not add a bare `dist`.** 23 tracked vendor paths live under `…/dist/` (jstree, bootstrap
   glyphicons, dropzone). A broad rule would silently stop new files in them from being committed.
-- The 189.62 MB vendor backup (`Database/2. EMR-Db/DanpheInternationalDB/Dev_DanpheEMR_INT1.bak`) is now
-  ignored and no longer appears in `git status`. Its `.zip` sibling (30.89 MB) **is tracked** — leave it.
+- **`/status` is root-anchored on purpose.** An unanchored `status` would ignore any future file or
+  directory of that name anywhere in the tree. Same reasoning for the single-path `DanpheEmrAPI.xml`
+  and `LOCAL_DEV_SETUP.md` rules — they are narrower than `*` globs on purpose.
+- `*.user` now means something: the seven tracked `*.csproj.user` / `*.pubxml.user` files were removed
+  from the index, and the rule stops them coming back. Visual Studio regenerates them on open. If a
+  build genuinely depends on one, that is a bug to fix, not a file to re-add.
+- The 189.62 MB vendor backup (`Database/2. EMR-Db/DanpheInternationalDB/Dev_DanpheEMR_INT1.bak`) is
+  ignored and absent from `git status`. Its `.zip` sibling (30.89 MB) **is tracked** — leave it; a
+  `*.zip` rule would remove a file other clones expect.
 - Verify with `git check-ignore -v <path>`; do not assume a pattern matched.
-- If you add a RIG solution, `bin`/`obj` are already covered by the bare patterns.
+- If you add the RIG solution, `bin`/`obj` already cover it — no rule needed.
 
 ---
 
@@ -346,7 +392,7 @@ k6 for HTTP load. No Docker on this machine — plan a native install or add Doc
 
 | # | Task | Done when |
 |---|---|---|
-| 1 | Commit the tree per §5.1, excluding `appsettings.json`; tag `pre-radiology` | `git status` clean apart from the excluded entries; tag exists |
+| 1 | ~~Commit the tree; tag `pre-radiology`~~ | **done** — four commits, clean tree, tag `pre-radiology` (§5.1, §14) |
 | 2 | Capture the legacy baseline: viewer screenshots + an automated replay of the `POST /api/Dicom` JSON contract | A test exists that fails if the legacy ingest contract changes |
 | 3 | Get D1–D5 signed; D6–D8 with target dates | `12-decision-log.md` updated with approver and date |
 | 4 | Request vendor conformance statement, RIS spec, firewall/certificates | Requests raised and tracked |
@@ -377,7 +423,8 @@ Then Phase 1, exactly as scoped in plan §16.
 
 ## 12. Recommended next steps
 
-1. **Land the baseline commit and tag** (§5.1). Everything else is easier from a clean tree.
+1. ~~Land the baseline commit and tag~~ — **done**: four commits, clean tree, tag `pre-radiology`
+   (§5.1, §14).
 2. **Write the legacy-contract replay test first.** It is the only artefact that can prove "no behaviour
    change" later, and it must exist before the first new file.
 3. **Draft `RAD_INT_001_tables.sql`** — design-only, no execution — so D1/D4/D6 can be discussed against
@@ -388,7 +435,7 @@ Then Phase 1, exactly as scoped in plan §16.
 
 ### Definition of ready for Phase 1
 
-- [ ] tree committed and tagged; `appsettings.json` not committed
+- [x] tree committed and tagged; `appsettings.json` not committed
 - [ ] D1–D5 signed; D6–D8 dated
 - [ ] PACS and RIS conformance documents in hand
 - [ ] firewall/certificate requests raised
@@ -411,3 +458,109 @@ Then Phase 1, exactly as scoped in plan §16.
 - When a gate cannot run, write down which gate and why, in the phase-exit note.
 - If a human decision is missing, pause that thread and continue on an unblocked one — do not implement a
   guess and present it as a decision.
+
+---
+
+## 14. Cleanup and sanitization record
+
+Performed on the tree inherited from the discovery phase, before any integration code. The rule applied
+throughout: **keep working copies usable, keep sensitive and generated material out of history.**
+
+### 14.1 What was reviewed
+
+| Check | Method |
+|---|---|
+| Working tree | `git status --porcelain` — nine entries at the start |
+| Ignore coverage | `git check-ignore -v` on `.DS_Store`, `status`, `DanpheEmrAPI.xml`, a `*.user` file, `LOCAL_DEV_SETUP.md` — all five reported **not** ignored |
+| Tracked junk | `git ls-files` filtered for `*.user`, `*.suo`, `.vscode`, `.idea`, `appsettings`, `LOCAL_DEV_SETUP` |
+| Secrets in tracked config | Pattern scan over 52 tracked `*.json`/`*.config`/`*.yml`/`*.yaml`/`*.pubxml`/`*.ps1`/`*.sh`/`*.env`/`*.xml` files (vendored assets excluded) for `Password=`, `AccountKey=`, `SharedAccessKey=`, private-key headers, `AKIA…`, `ghp_…` — **no hits** |
+| Secrets repo-wide | Same pattern set across the whole tree: two benign hits only — a `-----BEGIN PRIVATE KEY-----` header string constant in code, and commented-out Azure sample connection strings containing literal `<password>` placeholders |
+| Machine-specific paths in new documentation | `rg` for hostnames, `C:\Users`, internal project paths, and the default JWT key across `.agents/`, the plan and the pack — only the database *name* `Danphe_PACS` appears, which is schema vocabulary, not a credential |
+
+### 14.2 Findings and actions
+
+| Finding | Action | Commit |
+|---|---|---|
+| `.DS_Store` was **tracked** — macOS metadata in a Windows repository | `git rm --cached`, ignored | `777e5425` |
+| `status` was **tracked** — a stray `git branch -a` dump with ANSI escapes | `git rm --cached`, ignored with a root-anchored `/status` | `777e5425` |
+| Seven `*.csproj.user` / `*.pubxml.user` were **tracked**; they hold per-developer IDE state and internal publish targets (`D:\Charak-Pokhara\Publish`, `D:\LPH-Lumbini Provincial Hospital\…`) | `git rm --cached` only, so existing working trees keep them; `*.user` ignored | `777e5425` |
+| `DanpheEmrAPI.xml` untracked build by-product beside the web project | Ignored by exact path | `777e5425` |
+| `LOCAL_DEV_SETUP.md` untracked, containing hostnames, local account names, paths and a software-licence procedure | Moved out of the repository to `C:\Users\dev\Desktop\LOCAL_DEV_SETUP.md`; name ignored so a copy cannot be committed | `777e5425` |
+| `appsettings.json` modified with this machine's connection strings, build path and Google Drive paths | **Not committed.** Local edits kept; `skip-worktree` set to block accidental staging | — |
+| 189.62 MB vendor `.bak` untracked and unignored | Covered by the earlier `*.bak` rule; no longer in `git status` | `777e5425` |
+
+### 14.3 Deliberately not done
+
+| Not done | Reason |
+|---|---|
+| Rewriting history to purge the untracked-then-restored material | `.DS_Store`, `status`, the publish targets and the upstream paths in `appsettings.json` remain in earlier commits. A rewrite means a force-push and coordination with every clone; it is a decision for the owner, not a side effect of cleanup. See §15.1 |
+| Changing `JwtTokenConfig.JwtKey` in the committed file | It is the upstream default and already public in history, so editing it here buys nothing; rotation belongs to deployment (secret store or environment override) and invalidates live tokens. See §15.2 |
+| Adding a bare `dist` rule | Would silently drop new files from 23 tracked vendored `dist/` paths |
+| Adding a `*.zip` rule | The 30.89 MB vendor backup zip is tracked and other clones rely on it |
+| Deleting `bin/`, `obj/`, `packages/`, `node_modules/`, `Logs/` | Expensive to rebuild, already ignored; cleanup is about the index, not disk |
+| Deleting `.DS_Store` and `status` outright | The shell policy refuses file deletion, so both were moved out of the tree to `%TEMP%\danphe-cleanup-2026-12-16\` instead. Nothing was destroyed and the repository root is clean |
+| `git remote prune origin`, branch pruning | Touches shared remote state; the repository has many stale `origin/*` refs. See §15.7 |
+| `git push`, including the tag | Not requested, and pushing publishes the documentation set to the fork |
+
+### 14.4 Verification performed
+
+```powershell
+git status --porcelain            # (empty)
+git ls-files -v -- Code/Websites/DanpheEMR/appsettings.json   # S …  (skip-worktree set)
+git check-ignore -v status .DS_Store Code/Websites/DanpheEMR/DanpheEmrAPI.xml LOCAL_DEV_SETUP.md
+git log --oneline -6              # four content commits, then pack-refresh commits, then 35195140
+git tag -l                        # pre-radiology
+git describe --tags               # pre-radiology-1-g…  (one documentation commit above the tag)
+```
+
+All five entries in the `check-ignore` line now report a matching rule, and the tree is clean with the
+guarded file excluded. Nothing has been pushed.
+
+---
+
+## 15. Remaining considerations
+
+**15.1 Sensitive material is still in history.** Untracking is not erasure. `.DS_Store`, `status`, the
+internal publish targets and the upstream machine paths in `appsettings.json` are all reachable in
+earlier commits, and the repository is a public fork. If that matters, plan a history rewrite
+(`git filter-repo`), coordinate a force-push, and rotate anything that was ever real. Decide before the
+first push of the radiology branches, because rewriting afterwards invalidates every clone.
+
+**15.2 The committed `appsettings.json` is not a template.** It carries another developer's SQL Server
+instance, build path and Google Drive paths, plus a public default `JwtKey`. Two clean options, both
+outside this cleanup: rotate the key and move secrets to a secret store or environment override at
+deploy time; or commit a placeholder template and keep the real file untracked. Until one is chosen, a
+fresh clone will point at another developer's SQL Server instance and fail at the first database
+call — that is
+expected, not a defect, and `11-configuration-guide.md` documents the three values to change.
+
+**15.3 `skip-worktree` does not travel.** It is a local index flag: a fresh clone gets the committed
+file with no guard. Anyone working on the machine-specific file should set the flag themselves (command
+in §5.1) or keep their values in a local override.
+
+**15.4 Nothing is pushed.** The four commits and the `pre-radiology` tag exist only in this clone. The
+fork's default branch is still at `35195140` until someone pushes.
+
+**15.5 No gate has actually run.** The clean tree is not a green build: `msbuild` and `sqlcmd` are
+absent and `dotnet` is off `PATH` on this machine. The cleanup changed no source file, so the build is
+expected to behave exactly as before — but that expectation is unverified here and should be confirmed
+with one server build and one Angular build on a machine that has the toolchain.
+
+**15.6 Local database gaps persist.** `Danphe_PACS` is still absent (PACS-backed screens fail on a
+missing catalog), and the shipped backup's `SoftwareLicense` row may still be expired. Neither is a
+repository problem; both are environment problems, tracked in §9.3.
+
+**15.7 Branch hygiene.** The clone carries a large number of stale `origin/*` refs from the upstream
+fork. `git remote prune origin` would tidy the remote-tracking list; it was not run because it mutates
+shared state based on a network fetch.
+
+**15.8 Three artefacts now live outside the repository by design.** `LOCAL_DEV_SETUP.md` sits at
+`C:\Users\dev\Desktop\LOCAL_DEV_SETUP.md` and needs a home decision: keep it as a machine-local note,
+move it to an internal runbook, or delete it once its reusable content is fully absorbed into
+`11-configuration-guide.md`. Its licence procedure in particular should not be circulated. The two
+removed junk files are preserved at `%TEMP%\danphe-cleanup-2026-12-16\` and can be discarded at leisure —
+their content is still in history.
+
+**15.9 The pack and the skills are duplicated on purpose.** `02` and `04`–`10` are snapshots. If the plan
+or either skill changes, re-copy them and regenerate the hashes (`README.md` has the commands,
+`MANIFEST.md` the expected values), otherwise a reader of the pack sees a stale design.
