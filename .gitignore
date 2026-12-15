@@ -9,3 +9,31 @@ packages
 package-lock.json
 $tf/
 .tfignore
+
+# Local database backups and dumps — never commit
+*.bak
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+*.suo
+*.user
+
+# Stray command output: a `git branch -a` dump committed by accident upstream.
+# Anchored to the repository root so a legitimate folder named "status" elsewhere
+# is not ignored.
+/status
+
+# XML documentation emitted beside the web project by the build
+Code/Websites/DanpheEMR/DanpheEmrAPI.xml
+
+# Machine-specific setup notes (hostnames, local accounts, paths)
+LOCAL_DEV_SETUP.md
+
+# Local overrides for connection strings, keys and paths
+appsettings.*.local.json
+
+# Note: the Angular build output (wwwroot/DanpheApp/dist) is already ignored by the nested
+# Code/Websites/DanpheEMR/wwwroot/DanpheApp/.gitignore ("/dist"). Do not add a bare "dist"
+# here: vendored libraries under wwwroot/assets and wwwroot/themes ship their own tracked
+# dist/ folders (23 tracked paths), and a broad rule would silently drop new files from them.
