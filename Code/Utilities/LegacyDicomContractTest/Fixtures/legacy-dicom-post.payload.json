@@ -1,0 +1,35 @@
+{
+  "PatientStudy": {
+    "PatientStudyId": 0,
+    "PatientId": "PAT-000001",
+    "PatientName": "SHARMA^RAM",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.10.1234.1",
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.2",
+    "StudyDate": "2026-12-17T09:15:00",
+    "Modality": "CT",
+    "StudyDescription": "CT ABDOMEN PLAIN",
+    "CreatedOn": "2026-12-17T09:16:02",
+    "IsMapped": false
+  },
+  "SeriesInfo": {
+    "SeriesId": 0,
+    "PatientStudyId": 0,
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.10.1234.1.1",
+    "SeriesDescription": "AXIAL 5MM",
+    "CreatedOn": "2026-12-17T09:16:02"
+  },
+  "FileInfo": {
+    "DicomFileId": 0,
+    "SOPInstanceUID": "1.2.826.0.1.3680043.10.1234.1.1.1",
+    "ROWGUID": "6f9619ff-8b86-d011-b42d-00c04fc964ff",
+    "SeriesId": 0,
+    "FileName": "IM0001",
+    "FilePath": "1.2.826.0.1.3680043.10.1234.1/1.2.826.0.1.3680043.10.1234.1.1/IM0001",
+    "FileBinaryData": "AAECAwQFBgcICQ==",
+    "CreatedOn": "2026-12-17T09:16:02",
+    "FileToolData": null,
+    "ModifiedOn": null,
+    "ModifiedBy": null
+  },
+  "FileBytes": "AAECAwQFBgcICQ=="
+}

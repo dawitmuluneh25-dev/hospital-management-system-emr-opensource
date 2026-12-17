@@ -330,6 +330,7 @@ commands; `MANIFEST.md` holds sizes, SHA-256 of every snapshot and the exclusion
 | `.agents/skills/danphe-emr-dotnet-stack/SKILL.md` | stack conventions (published) |
 | `.agents/skills/danphe-radiology-interop/` | interop skill + five `references/` (published) |
 | `Docs/Radiology-Integration-Implementation-Plan.md` | canonical plan |
+| `Docs/Radiology-Integration-Phase-0-Readiness.md` | decision brief for D1–D8 with prepared recommendations, the AE-title/IP matrix template and the Phase 0 exit checklist |
 | `LOCAL_DEV_SETUP.md` | machine-specific setup report — **not** in the pack; contains hostnames and a licence procedure |
 | `README.md`, `LOCAL_DEV_SETUP.md` | product overview; local setup |
 
@@ -339,7 +340,7 @@ commands; `MANIFEST.md` holds sizes, SHA-256 of every snapshot and the exclusion
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0 | Decisions D1–D8, PACS/RIS conformance statements, AE-title/IP matrix, baseline legacy behaviour | **in progress** — nothing signed yet |
+| 0 | Decisions D1–D8, PACS/RIS conformance statements, AE-title/IP matrix, baseline legacy behaviour | **in progress** — engineering side closed (build gate, legacy contract test, decision brief); D1–D8 still unsigned. See `Docs/Radiology-Integration-Phase-0-Readiness.md` |
 | 1 | `RAD_INT_*` tables + incremental scripts, `IntegrationTokenConfig`, `ServiceIdentityAttribute`, `IRadiologyIntegrationService` skeleton, RIG service shell, audit + log redaction | **built and verified 2026-12-17** — see §8.1. Safe to ship with flags off; not a substitute for the Phase 0 decisions |
 | 2 | C-STORE SCP, forward to PACS, STOW-RS inbound, study registration API, index, unmatched queue, outbox/retry, reconciliation | not started |
 | 3 | QIDO/WADO through RIG, viewer tokens, SPA study list, legacy coexistence | not started |
@@ -411,7 +412,7 @@ k6 for HTTP load. No Docker on this machine — plan a native install or add Doc
 | # | Task | Done when |
 |---|---|---|
 | 1 | ~~Commit the tree; tag `pre-radiology`~~ | **done** — four commits, clean tree, tag `pre-radiology` (§5.1, §14) |
-| 2 | Capture the legacy baseline: viewer screenshots + an automated replay of the `POST /api/Dicom` JSON contract | A test exists that fails if the legacy ingest contract changes |
+| 2 | ~~Capture the legacy baseline: viewer screenshots + an automated replay of the `POST /api/Dicom` JSON contract~~ | **test done, screenshots open** — `Code/Utilities/LegacyDicomContractTest` freezes the payload, the four models and the controller contract (23 checks, fails on injected drift); the viewer/report screenshots still need a human sitting (`Docs/Radiology-Integration-Phase-0-Readiness.md` §6) |
 | 3 | Get D1–D5 signed; D6–D8 with target dates | `12-decision-log.md` updated with approver and date |
 | 4 | Request vendor conformance statement, RIS spec, firewall/certificates | Requests raised and tracked |
 | 5 | ~~Freeze `RAD_INT_*` DDL v1 and the 13 endpoint shapes as DTOs in `DanpheEMR.Contracts`~~ | **partly done** — DDL v1 and the Phase 1 DTOs are frozen and verified; the Phase 2–6 endpoint shapes are still illustrative |
@@ -458,8 +459,9 @@ Then Phase 1, exactly as scoped in plan §16.
 - [ ] D1–D5 signed; D6–D8 dated
 - [ ] PACS and RIS conformance documents in hand
 - [ ] firewall/certificate requests raised
-- [ ] `dotnet` usable from the build host; test-PACS approach chosen
-- [ ] legacy baseline captured (screenshots + contract replay test)
+- [x] `dotnet` usable from the build host (test-PACS approach still open — see §10 item 7)
+- [x] legacy ingest baseline frozen by `Code/Utilities/LegacyDicomContractTest` (23 checks, drift-proof);
+      viewer/report screenshots still to capture
 
 ---
 

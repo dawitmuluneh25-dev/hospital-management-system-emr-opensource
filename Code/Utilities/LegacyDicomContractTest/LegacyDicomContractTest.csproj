@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Legacy contract test for the radiology DICOM ingest (net461).
+
+    Purpose: the PACS/RIS programme must never break the existing modality path while it is being
+    replaced. This harness freezes the parts of `POST /api/Dicom` and `DicomWrapperVM` that a
+    modality or the Cornerstone viewer depends on, and fails when any of them drift:
+
+      1. A realistic ingest payload still deserialises into DicomWrapperVM with every field intact.
+      2. The property names and CLR types of DicomWrapperVM, PatientStudyModel, SeriesInfoModel and
+         DicomFileInfoModel match the checked-in snapshot.
+      3. The controller source still declares [Route("api/Dicom")], inherits CommonController, exposes
+         a parameterless [HttpPost] action named Post, and reads the top-level "fileData" key.
+
+    What it cannot see: the database behaviour behind the action (covered by neither this harness nor
+    any automated test today) and JSON *formatting* options. It is a contract freeze, not a replay
+    against a live server - the endpoint needs a session cookie, so a live replay would test the
+    session, not the ingest.
+
+    Run it with the repository root as the single argument, from the repository root, using
+    dotnet run with the project path; see the phase 0 document for the exact invocation.
+
+    Exit code is the number of failed checks. It touches no database.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net461</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <RootNamespace>DanpheEMR.LegacyDicomContractTest</RootNamespace>
+    <AssemblyName>LegacyDicomContractTest</AssemblyName>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>..\..\Solutions\packages\Newtonsoft.Json.11.0.2\lib\net45\Newtonsoft.Json.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Components\DanpheEMR.ServerModel\DanpheEMR.ServerModel.csproj" />
+  </ItemGroup>
+
+</Project>

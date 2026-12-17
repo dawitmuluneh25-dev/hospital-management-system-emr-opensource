@@ -1,0 +1,40 @@
+{
+  "DicomFileInfoModel": [
+    "CreatedOn:Nullable`1",
+    "DicomFileId:Int64",
+    "FileBinaryData:Byte[]",
+    "FileName:String",
+    "FilePath:String",
+    "FileToolData:String",
+    "ModifiedBy:Nullable`1",
+    "ModifiedOn:Nullable`1",
+    "ROWGUID:Guid",
+    "SOPInstanceUID:String",
+    "SeriesId:Int32"
+  ],
+  "DicomWrapperVM": [
+    "FileBytes:Byte[]",
+    "FileInfo:DicomFileInfoModel",
+    "PatientStudy:PatientStudyModel",
+    "SeriesInfo:SeriesInfoModel"
+  ],
+  "PatientStudyModel": [
+    "CreatedOn:Nullable`1",
+    "IsMapped:Nullable`1",
+    "Modality:String",
+    "PatientId:String",
+    "PatientName:String",
+    "PatientStudyId:Int32",
+    "SOPClassUID:String",
+    "StudyDate:Nullable`1",
+    "StudyDescription:String",
+    "StudyInstanceUID:String"
+  ],
+  "SeriesInfoModel": [
+    "CreatedOn:Nullable`1",
+    "PatientStudyId:Int32",
+    "SeriesDescription:String",
+    "SeriesId:Int32",
+    "SeriesInstanceUID:String"
+  ]
+}
