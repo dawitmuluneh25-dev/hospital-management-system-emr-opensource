@@ -21,6 +21,7 @@ namespace DanpheEMR
             // Configure Serilog
             Log.Logger = new LoggerConfiguration()
                 .ReadFrom.Configuration(configuration) // Read Serilog settings from appsettings.json
+                .Destructure.With(new DanpheEMR.Services.RadiologyIntegration.RadiologyPhiDestructuringPolicy()) // redact PHI in integration DTOs (plan §9.4)
                 .Enrich.FromLogContext()
                 .CreateLogger();
 

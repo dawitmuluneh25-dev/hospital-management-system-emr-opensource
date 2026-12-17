@@ -1,0 +1,43 @@
+namespace DanpheEMR.Contracts.Radiology
+{
+    /// <summary>
+    /// Names of the feature flags that gate every new radiology integration path.
+    /// </summary>
+    /// <remarks>
+    /// Flags are rows in <c>CORE_CFG_Parameters</c> (house pattern, read through each module's
+    /// parameter entity), seeded by <c>Database/Incremental/RAD_INT_003_seed_feature_flags.sql</c>
+    /// with <c>ParameterValue = 0</c>. Rule 2 of the interoperability guide: every new path is
+    /// gated and every flag defaults to off, so a release is rolled back by configuration and
+    /// not by reverting code.
+    /// </remarks>
+    public static class RadiologyFlagKeys
+    {
+        /// <summary>Parameter group that owns every flag below.</summary>
+        public const string ParameterGroup = "Radiology";
+
+        /// <summary>Master switch. When off, every integration endpoint refuses to do work.</summary>
+        public const string IntegrationEnabled = "Radiology.Integration.Enabled";
+
+        /// <summary>Gates <c>POST /api/Integration/Radiology/studies</c> (RIG study registration).</summary>
+        public const string StudyRegistration = "Radiology.Integration.StudyRegistration";
+
+        /// <summary>Gates the study index read paths (<c>GET .../studies/{uid}</c>).</summary>
+        public const string StudyIndexRead = "Radiology.Integration.StudyIndexRead";
+
+        /// <summary>Gates the unmatched-study queue and the manual link action.</summary>
+        public const string UnmatchedQueue = "Radiology.Integration.UnmatchedQueue";
+
+        /// <summary>Gates the workflow state/history read used by the operator screen.</summary>
+        public const string WorkflowState = "Radiology.Integration.WorkflowState";
+
+        /// <summary>Every flag key declared here, for diagnostics and the admin health screen.</summary>
+        public static readonly string[] All =
+        {
+            IntegrationEnabled,
+            StudyRegistration,
+            StudyIndexRead,
+            UnmatchedQueue,
+            WorkflowState
+        };
+    }
+}

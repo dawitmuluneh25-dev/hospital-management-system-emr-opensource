@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Radiology integration domain: entities, DbContext and services (plan §18.3/§18.4, DT-7).
+
+    Deliberately a NEW SDK-style net461 class library rather than files inside
+    DanpheEMR.ServerModel (670 hand-listed <Compile Include> entries) and
+    DanpheEMR.DalLayer (50). Here files are globbed, so this project costs zero
+    csproj edits as it grows and gives reviewers a hard boundary.
+
+    Dependencies are kept to EF6 + Audit.EntityFramework + the shared contracts:
+    this project must not reference the legacy ServerModel/DalLayer projects, so the
+    integration domain cannot accidentally couple to a 3,900-line controller.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net461</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <RootNamespace>DanpheEMR.RadiologyIntegration</RootNamespace>
+    <AssemblyName>DanpheEMR.RadiologyIntegration</AssemblyName>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="EntityFramework" Version="6.2.0" />
+    <PackageReference Include="Audit.EntityFramework" Version="14.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DanpheEMR.Contracts\DanpheEMR.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

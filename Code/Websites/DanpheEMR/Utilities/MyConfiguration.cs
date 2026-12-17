@@ -24,6 +24,37 @@ namespace DanpheEMR.Core.Configuration
         public DemoEnvironment DemoEnvironment { get; set; }
         public bool EnableFewaPay { get; set; }
         public bool EnableDirectFonePay { get; set; }
+
+        /// <summary>
+        /// Machine-to-machine token settings for system interfaces (currently the radiology
+        /// integration gateway). Deliberately separate from <see cref="JwtTokenConfig"/>: the user
+        /// JWT key must never sign a service token. Absent in the committed appsettings.json, which
+        /// is why <c>ServiceIdentityAttribute</c> fails closed when this section is missing.
+        /// </summary>
+        public IntegrationTokenConfiguration IntegrationTokenConfig { get; set; }
+    }
+
+    /// <summary>
+    /// Settings for the integration service token (<c>IntegrationTokenConfig</c> in
+    /// appsettings.json). Keys live in deployment configuration or a secret store, never in the
+    /// repository.
+    /// </summary>
+    public class IntegrationTokenConfiguration
+    {
+        /// <summary>Token issuer; must differ from <c>JwtTokenConfig.JwtIssuer</c>.</summary>
+        public string Issuer { get; set; }
+
+        /// <summary>Token audience; must differ from <c>JwtTokenConfig.JwtAudience</c>.</summary>
+        public string Audience { get; set; }
+
+        /// <summary>HS256 signing key shared with the gateway; at least 32 characters.</summary>
+        public string SigningKey { get; set; }
+
+        /// <summary>Token lifetime in minutes (5 by default).</summary>
+        public int LifetimeMinutes { get; set; }
+
+        /// <summary>Optional IP allowlist (comma-separated addresses or CIDR blocks).</summary>
+        public string AllowedRemoteAddresses { get; set; }
     }
     public class DemoEnvironment
     {

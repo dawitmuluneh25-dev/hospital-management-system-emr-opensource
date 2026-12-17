@@ -1,0 +1,36 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{970F7347-5AFC-4550-9B24-98A65A538082}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Danphe.RadiologyGateway", "src\Danphe.RadiologyGateway\Danphe.RadiologyGateway.csproj", "{CB0752F7-464E-4590-864B-295155EBB7A9}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{7C89BEC5-7D34-4895-B8DC-9C1FEEB76C14}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Danphe.RadiologyGateway.Tests", "tests\Danphe.RadiologyGateway.Tests\Danphe.RadiologyGateway.Tests.csproj", "{7B1D1E69-3C7A-4989-9691-3543B4D6830D}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{CB0752F7-464E-4590-864B-295155EBB7A9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{CB0752F7-464E-4590-864B-295155EBB7A9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{CB0752F7-464E-4590-864B-295155EBB7A9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{CB0752F7-464E-4590-864B-295155EBB7A9}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7B1D1E69-3C7A-4989-9691-3543B4D6830D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7B1D1E69-3C7A-4989-9691-3543B4D6830D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7B1D1E69-3C7A-4989-9691-3543B4D6830D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7B1D1E69-3C7A-4989-9691-3543B4D6830D}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{CB0752F7-464E-4590-864B-295155EBB7A9} = {970F7347-5AFC-4550-9B24-98A65A538082}
+		{7B1D1E69-3C7A-4989-9691-3543B4D6830D} = {7C89BEC5-7D34-4895-B8DC-9C1FEEB76C14}
+	EndGlobalSection
+EndGlobal

@@ -1,0 +1,156 @@
+using DanpheEMR.Contracts.Radiology;
+
+namespace Danphe.RadiologyGateway.Configuration;
+
+/// <summary>
+/// Strongly typed configuration for the gateway (<c>Gateway</c> section of appsettings.json).
+/// </summary>
+/// <remarks>
+/// Secrets rule (plan §9.3): the signing key belongs in deployment configuration or a secret
+/// store, never in the repository. <see cref="Validate"/> exists so a misconfigured service fails
+/// visibly on <c>/health</c> instead of quietly accepting traffic it cannot authenticate.
+/// </remarks>
+public sealed class GatewayOptions
+{
+    /// <summary>Configuration section name.</summary>
+    public const string SectionName = "Gateway";
+
+    /// <summary>Identity presented to the EMR in the <c>sub</c> claim, and used in logs.</summary>
+    public string ServiceName { get; set; } = "radiology-gateway";
+
+    /// <summary>Service-token settings — must match the EMR's <c>IntegrationTokenConfig</c>.</summary>
+    public IntegrationTokenOptions IntegrationToken { get; set; } = new();
+
+    /// <summary>EMR endpoint settings.</summary>
+    public EmrOptions Emr { get; set; } = new();
+
+    /// <summary>Admin listener (health/metrics) settings.</summary>
+    public AdminOptions Admin { get; set; } = new();
+
+    /// <summary>
+    /// Returns human-readable configuration problems. An empty list means the gateway can start
+    /// and authenticate; anything else is reported on <c>/health</c> and logged at startup.
+    /// </summary>
+    public IReadOnlyList<string> Validate()
+    {
+        var problems = new List<string>();
+
+        if (string.IsNullOrWhiteSpace(ServiceName))
+        {
+            problems.Add("Gateway:ServiceName is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(IntegrationToken.Issuer))
+        {
+            problems.Add("Gateway:IntegrationToken:Issuer is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(IntegrationToken.Audience))
+        {
+            problems.Add("Gateway:IntegrationToken:Audience is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(IntegrationToken.SigningKey))
+        {
+            problems.Add("Gateway:IntegrationToken:SigningKey is required and must be shared with the EMR.");
+        }
+        else if (IntegrationToken.SigningKey.Length < 32)
+        {
+            // HS256 with a short key is a real weakness, not a style preference.
+            problems.Add(FormattableString.Invariant(
+                $"Gateway:IntegrationToken:SigningKey must be at least 32 characters (found {IntegrationToken.SigningKey.Length})."));
+        }
+
+        if (IntegrationToken.LifetimeMinutes < 1 || IntegrationToken.LifetimeMinutes > 60)
+        {
+            problems.Add(FormattableString.Invariant(
+                $"Gateway:IntegrationToken:LifetimeMinutes must be between 1 and 60 (found {IntegrationToken.LifetimeMinutes})."));
+        }
+
+        if (IntegrationToken.Scopes.Length == 0)
+        {
+            problems.Add("Gateway:IntegrationToken:Scopes must contain at least one scope.");
+        }
+
+        if (string.IsNullOrWhiteSpace(Emr.BaseUrl))
+        {
+            problems.Add("Gateway:Emr:BaseUrl is required.");
+        }
+        else if (!Uri.TryCreate(Emr.BaseUrl, UriKind.Absolute, out Uri? baseUri))
+        {
+            problems.Add("Gateway:Emr:BaseUrl must be an absolute URL.");
+        }
+        else if (baseUri.Scheme != Uri.UriSchemeHttps && !Emr.AllowInsecureHttp)
+        {
+            // Credentials never travel over plain HTTP unless a lab deployment explicitly opts in.
+            problems.Add("Gateway:Emr:BaseUrl must use https (set Gateway:Emr:AllowInsecureHttp=true only for a local lab).");
+        }
+
+        if (Emr.HeartbeatSeconds < 10 || Emr.HeartbeatSeconds > 3600)
+        {
+            problems.Add(FormattableString.Invariant(
+                $"Gateway:Emr:HeartbeatSeconds must be between 10 and 3600 (found {Emr.HeartbeatSeconds})."));
+        }
+
+        if (Emr.RequestTimeoutSeconds < 5 || Emr.RequestTimeoutSeconds > 300)
+        {
+            problems.Add(FormattableString.Invariant(
+                $"Gateway:Emr:RequestTimeoutSeconds must be between 5 and 300 (found {Emr.RequestTimeoutSeconds})."));
+        }
+
+        return problems;
+    }
+
+    /// <summary>Token settings shared with the EMR's <c>IntegrationTokenConfig</c>.</summary>
+    public sealed class IntegrationTokenOptions
+    {
+        /// <summary>Issuer; must differ from the user JWT issuer.</summary>
+        public string Issuer { get; set; } = "danphe-radiology-gateway";
+
+        /// <summary>Audience; must differ from the user JWT audience.</summary>
+        public string Audience { get; set; } = "danphe-emr-integration";
+
+        /// <summary>HS256 key, at least 32 characters. Supplied by deployment, never committed.</summary>
+        public string SigningKey { get; set; } = string.Empty;
+
+        /// <summary>Requested token lifetime; short by design (default 5 minutes).</summary>
+        public int LifetimeMinutes { get; set; } = 5;
+
+        /// <summary>Scopes requested for the token.</summary>
+        public string[] Scopes { get; set; } =
+        {
+            RadiologyScopes.IntegrationWrite,
+            RadiologyScopes.IntegrationRead,
+            RadiologyScopes.IntegrationHealth
+        };
+    }
+
+    /// <summary>Where the EMR lives, and how hard the heartbeat pushes it.</summary>
+    public sealed class EmrOptions
+    {
+        /// <summary>Base URL of the EMR web application, for example <c>https://emr.local/</c>.</summary>
+        public string BaseUrl { get; set; } = string.Empty;
+
+        /// <summary>Heartbeat period (health probe) in seconds.</summary>
+        public int HeartbeatSeconds { get; set; } = 60;
+
+        /// <summary>Per-request timeout in seconds.</summary>
+        public int RequestTimeoutSeconds { get; set; } = 30;
+
+        /// <summary>Permits <c>http</c> base URLs. Only for an isolated lab; never in production.</summary>
+        public bool AllowInsecureHttp { get; set; }
+
+        /// <summary>JSON path of the integration health endpoint.</summary>
+        public string HealthPath { get; set; } = "api/Integration/Radiology/health";
+
+        /// <summary>JSON path of the study registration endpoint.</summary>
+        public string StudyRegistrationPath { get; set; } = "api/Integration/Radiology/studies";
+    }
+
+    /// <summary>Listener for <c>/health</c> and <c>/metrics</c>; ops-only, never public.</summary>
+    public sealed class AdminOptions
+    {
+        /// <summary>Bind URL. Default is loopback so the surface is not exposed by accident.</summary>
+        public string Url { get; set; } = "http://127.0.0.1:8081";
+    }
+}

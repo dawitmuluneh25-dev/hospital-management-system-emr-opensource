@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Shared contracts for the radiology integration (plan §18.3, decision DT-8).
+
+    Target is netstandard2.0 so the same assembly is consumed by:
+      * DanpheEMR.RadiologyIntegration / DanpheEMR (net461, C# 7.3)
+      * Danphe.RadiologyGateway (net8.0)
+
+    LangVersion is pinned to 7.3 so nothing here requires a newer compiler than the
+    EMR build host provides. Keep this project dependency-free: it is the wire
+    format between two processes and must not inherit either side's packages.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <RootNamespace>DanpheEMR.Contracts</RootNamespace>
+    <AssemblyName>DanpheEMR.Contracts</AssemblyName>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+</Project>

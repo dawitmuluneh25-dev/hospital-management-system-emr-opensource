@@ -112,6 +112,17 @@ namespace DanpheEMR.DependencyInjection
             services.AddTransient<IHibLiveClaimService, HibLiveClaimService>();
 
             services.AddTransient<IRadiologySettingService, RadiologySettingService>();
+
+            // Radiology interoperability (plan §18.5, footprint 3 of 4). The domain lives in
+            // DanpheEMR.RadiologyIntegration so nothing here depends on the legacy DalLayer; the
+            // connection string is resolved per request from configuration.
+            services.AddScoped<DanpheEMR.RadiologyIntegration.IRadiologyIntegrationService>(sp =>
+            {
+                var appConfiguration = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<DanpheEMR.Core.Configuration.MyConfiguration>>().Value;
+                return new DanpheEMR.RadiologyIntegration.RadiologyIntegrationService(
+                    appConfiguration.Connectionstring,
+                    appConfiguration.IsAuditEnable);
+            });
             services.AddTransient <IValidator<TemplateStyleModel>, TemplateStyleValidator>();
             services.AddTransient<IAdmissionService, AdmissionService>();
             services.AddTransient<INarcoticLedgerService, NarcoticLedgerService>();

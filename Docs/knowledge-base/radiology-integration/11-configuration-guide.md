@@ -42,8 +42,8 @@ the integration adds new keys rather than editing existing ones.
 
 | Item | Where | Notes |
 |---|---|---|
-| `IntegrationTokenConfig` (`Issuer`, `Audience`, `SigningKey`, `LifetimeMinutes`) | `appsettings.json` + `MyConfiguration` | **Separate from `JwtTokenConfig`**: machine tokens must never be signed with the user JWT key |
-| Radiology feature flags | `CORE_CFG_Parameters`, group `Radiology` | One flag per phase path; **default off**; read through the module's parameter entity |
+| `IntegrationTokenConfig` (`Issuer`, `Audience`, `SigningKey`, `LifetimeMinutes`, `AllowedRemoteAddresses`) | `appsettings.json` + `MyConfiguration` | **Separate from `JwtTokenConfig`**: machine tokens must never be signed with the user JWT key. `SigningKey` is an HS256 pre-shared secret of at least 32 characters and is **empty in the committed file** — the deployment supplies it. `AllowedRemoteAddresses` is a comma-separated list of `a.b.c.d` / `a.b.c.d/n` entries; empty means "no address restriction", acceptable only on a VLAN-restricted listener. Missing `Issuer`/`Audience`/`SigningKey` fails closed: every machine call returns 503, never an unauthenticated 200. Clock skew is fixed at one minute in `ServiceIdentityAttribute`, not configurable |
+| Radiology feature flags | `CORE_CFG_Parameters`, group `Radiology` | One flag per phase path; **default off**; read through the module's parameter entity. Seeded by `RAD_INT_003_seed_feature_flags.sql`, which inserts only missing rows: `Radiology.Integration.Enabled`, `.StudyRegistration`, `.StudyIndexRead`, `.UnmatchedQueue`, `.WorkflowState` |
 | PACS/RIS credentials | parameter row in group `Radiology`, or DPAPI-protected RIG setting | Never in `appsettings.json`, never in the repo |
 | Endpoints, AE titles, TLS choice | `RAD_INT_Endpoint` rows | Data, not config: changeable without a deploy, auditable |
 | Certificate thumbprints | RIG `appsettings.json` | Reference only — the certificate stays in `LocalMachine\My` |

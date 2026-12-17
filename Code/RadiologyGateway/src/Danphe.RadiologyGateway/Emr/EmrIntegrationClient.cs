@@ -1,0 +1,221 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using DanpheEMR.Contracts.Radiology;
+using Danphe.RadiologyGateway.Configuration;
+using Danphe.RadiologyGateway.Security;
+using Microsoft.Extensions.Options;
+
+namespace Danphe.RadiologyGateway.Emr;
+
+/// <summary>
+/// Typed HTTP client for the EMR machine endpoints (<c>/api/Integration/Radiology/*</c>).
+/// </summary>
+/// <remarks>
+/// <para>
+/// The gateway never writes clinical tables directly (plan §8.2): every change goes through the
+/// EMR API so validation, audit and billing stay in one place. This client is the only outbound
+/// path to the EMR, which keeps the token handling in one class.
+/// </para>
+/// <para>
+/// Failure classification matters more than the happy path: a 401/403 is an identity problem (the
+/// operator must fix configuration), a 503 means the EMR has the integration switched off, and a
+/// 400 is a permanent payload rejection that must not be retried.
+/// </para>
+/// </remarks>
+public sealed class EmrIntegrationClient
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        PropertyNamingPolicy = null
+    };
+
+    private readonly HttpClient _http;
+    private readonly ServiceTokenProvider _tokenProvider;
+    private readonly GatewayOptions _options;
+    private readonly ILogger<EmrIntegrationClient> _logger;
+
+    /// <summary>Creates the client over a configured <see cref="HttpClient"/>.</summary>
+    public EmrIntegrationClient(
+        HttpClient http,
+        ServiceTokenProvider tokenProvider,
+        IOptions<GatewayOptions> options,
+        ILogger<EmrIntegrationClient> logger)
+    {
+        _http = http;
+        _tokenProvider = tokenProvider;
+        _options = options.Value;
+        _logger = logger;
+    }
+
+    /// <summary>Integration health and backlog summary from the EMR.</summary>
+    public Task<IntegrationHealthDto> GetHealthAsync(CancellationToken cancellationToken = default)
+        => GetAsync<IntegrationHealthDto>(_options.Emr.HealthPath, cancellationToken);
+
+    /// <summary>Reads one index row; null when the EMR does not know the study.</summary>
+    public Task<StudyIndexDto?> GetStudyAsync(string studyInstanceUid, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(studyInstanceUid);
+        string path = $"{_options.Emr.StudyRegistrationPath.TrimEnd('/')}/{Uri.EscapeDataString(studyInstanceUid.Trim())}";
+        return GetAsync<StudyIndexDto?>(path, cancellationToken);
+    }
+
+    /// <summary>
+    /// Registers a study in the EMR index. Idempotent on the EMR side, so a retry after a timeout
+    /// is safe and returns the existing row.
+    /// </summary>
+    public async Task<StudyRegistrationResultDto> RegisterStudyAsync(
+        StudyRegistrationDto study,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(study);
+
+        string correlationId = string.IsNullOrWhiteSpace(study.CorrelationId)
+            ? Guid.NewGuid().ToString("N")
+            : study.CorrelationId;
+        study.CorrelationId = correlationId;
+
+        using HttpRequestMessage request = CreateRequest(HttpMethod.Post, _options.Emr.StudyRegistrationPath, correlationId);
+        request.Content = JsonContent.Create(study, options: JsonOptions);
+
+        using HttpResponseMessage response = await SendAsync(request, correlationId, cancellationToken).ConfigureAwait(false);
+        return await ReadEnvelopeAsync<StudyRegistrationResultDto>(response, correlationId, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)
+    {
+        string correlationId = Guid.NewGuid().ToString("N");
+
+        using HttpRequestMessage request = CreateRequest(HttpMethod.Get, path, correlationId);
+        using HttpResponseMessage response = await SendAsync(request, correlationId, cancellationToken).ConfigureAwait(false);
+
+        return await ReadEnvelopeAsync<T>(response, correlationId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private HttpRequestMessage CreateRequest(HttpMethod method, string path, string correlationId)
+    {
+        var request = new HttpRequestMessage(method, path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _tokenProvider.GetToken());
+        request.Headers.TryAddWithoutValidation(RadiologyConstants.CorrelationIdHeader, correlationId);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        return request;
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        string correlationId,
+        CancellationToken cancellationToken)
+    {
+        HttpResponseMessage response;
+
+        try
+        {
+            response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new EmrIntegrationException(
+                HttpStatusCode.RequestTimeout,
+                "The EMR did not answer within the configured timeout.",
+                correlationId,
+                isTransient: true);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new EmrIntegrationException(
+                HttpStatusCode.ServiceUnavailable,
+                "The EMR is unreachable: " + ex.Message,
+                correlationId,
+                isTransient: true);
+        }
+
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            // A rejected token is configuration drift (key/issuer/audience), not a transient fault.
+            _tokenProvider.Invalidate();
+            response.Dispose();
+            throw new EmrIntegrationException(
+                HttpStatusCode.Unauthorized,
+                "The EMR rejected the service token; check that IntegrationToken settings match on both sides.",
+                correlationId,
+                isTransient: false);
+        }
+
+        return response;
+    }
+
+    private async Task<T> ReadEnvelopeAsync<T>(
+        HttpResponseMessage response,
+        string correlationId,
+        CancellationToken cancellationToken)
+    {
+        RadiologyResponseEnvelope<T>? envelope;
+
+        try
+        {
+            envelope = await response.Content
+                .ReadFromJsonAsync<RadiologyResponseEnvelope<T>>(JsonOptions, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (JsonException ex)
+        {
+            // Never include the body in the message: it may carry demographics.
+            response.Dispose();
+            throw new EmrIntegrationException(
+                response.StatusCode,
+                "The EMR returned a body that is not a DanpheHTTPResponse envelope (" + ex.GetType().Name + ").",
+                correlationId,
+                isTransient: false);
+        }
+
+        if (envelope is null)
+        {
+            response.Dispose();
+            throw new EmrIntegrationException(
+                response.StatusCode,
+                "The EMR returned an empty response.",
+                correlationId,
+                isTransient: false);
+        }
+
+        if (!response.IsSuccessStatusCode || !envelope.IsOk)
+        {
+            HttpStatusCode status = response.StatusCode;
+            response.Dispose();
+
+            string message = string.IsNullOrWhiteSpace(envelope.ErrorMessage)
+                ? "The EMR reported failure (" + (int)status + ")."
+                : envelope.ErrorMessage;
+
+            _logger.LogWarning(
+                "EMR call failed with {StatusCode}: {Message} (correlation {CorrelationId})",
+                (int)status,
+                message,
+                correlationId);
+
+            // 503 = integration flagged off; 400 = permanent rejection. Neither is worth a tight retry loop.
+            bool transient = status is HttpStatusCode.ServiceUnavailable
+                or HttpStatusCode.InternalServerError
+                or HttpStatusCode.BadGateway
+                or HttpStatusCode.GatewayTimeout;
+
+            throw new EmrIntegrationException(status, message, correlationId, transient);
+        }
+
+        if (envelope.Results is null && typeof(T).IsClass && Nullable.GetUnderlyingType(typeof(T)) is null)
+        {
+            throw new EmrIntegrationException(
+                response.StatusCode,
+                "The EMR returned OK without a payload.",
+                correlationId,
+                isTransient: false);
+        }
+
+        T results = envelope.Results!;
+        response.Dispose();
+        return results;
+    }
+}

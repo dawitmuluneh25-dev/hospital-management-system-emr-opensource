@@ -37,3 +37,9 @@ appsettings.*.local.json
 # Code/Websites/DanpheEMR/wwwroot/DanpheApp/.gitignore ("/dist"). Do not add a bare "dist"
 # here: vendored libraries under wwwroot/assets and wwwroot/themes ship their own tracked
 # dist/ folders (23 tracked paths), and a broad rule would silently drop new files from them.
+
+# Audit.NET FileDataProvider default output ({yyyyMMddHHmmss}_{ticks}.json). RadiologyIntegrationDbContext
+# inherits AuditDbContext with no configured data provider, so audit events land in the process working
+# directory - the site root under IIS. Until a sink is configured (see
+# Docs/knowledge-base/radiology-integration/00-handoff.md), keep that output out of history.
+/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9]*.json

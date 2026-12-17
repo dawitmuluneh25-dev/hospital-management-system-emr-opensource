@@ -254,8 +254,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Components\DanpheEMR.AccTransfer\DanpheEMR.AccTransfer.csproj" />
+    <ProjectReference Include="..\..\Components\DanpheEMR.Contracts\DanpheEMR.Contracts.csproj" />
     <ProjectReference Include="..\..\Components\DanpheEMR.Core\DanpheEMR.Core.csproj" />
     <ProjectReference Include="..\..\Components\DanpheEMR.DalLayer\DanpheEMR.DalLayer.csproj" />
+    <ProjectReference Include="..\..\Components\DanpheEMR.RadiologyIntegration\DanpheEMR.RadiologyIntegration.csproj" />
     <ProjectReference Include="..\..\Components\DanpheEMR.Security\DanpheEMR.Security.csproj" />
     <ProjectReference Include="..\..\Components\DanpheEMR.ServerModel\DanpheEMR.ServerModel.csproj" />
     <ProjectReference Include="..\..\Components\DanpheEMR.Sync\DanpheEMR.Sync.csproj" />

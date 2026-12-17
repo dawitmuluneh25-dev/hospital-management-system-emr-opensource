@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Developer smoke harness for the radiology integration domain (net461).
+
+    Purpose: prove the EF6 model and the `RAD_INT_*` DDL actually agree, and that the service
+    behaves as documented (idempotent registration, unmatched queue, manual link, flag-off refusal).
+    A compile gate cannot show any of that, and there is no xUnit runner for net461 here.
+
+    It is NOT part of the build of DanpheEMR.sln (the web app does not reference it) and it is not
+    wired into CI. Point it at a scratch database, never at a hospital database. The connection
+    string is the single positional argument; see README notes in the phase 1 document:
+
+      dotnet run, passing: "Server=.\\SQLEXPRESS;Database=DampheRadIntTest;Integrated Security=True;TrustServerCertificate=True"
+
+    The database must already have RAD_INT_001..003 applied, and it is left clean afterwards: the
+    harness deletes the rows it creates and switches the flags back to 0.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net461</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <RootNamespace>DanpheEMR.RadiologyIntegration.SmokeTest</RootNamespace>
+    <AssemblyName>RadiologyIntegrationSmokeTest</AssemblyName>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="EntityFramework" Version="6.2.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Components\DanpheEMR.RadiologyIntegration\DanpheEMR.RadiologyIntegration.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -59,6 +59,12 @@ namespace DanpheEMR.Middlewares
                         "/themes/theme-default/",
                         "/favicon.ico",
                         "/swagger",
+                        // Machine-to-machine integration surface. It cannot carry an ASP.NET
+                        // session, so the session gate would reject every call before the action
+                        // filter runs. Authentication for these routes is performed by
+                        // Filters/ServiceIdentityAttribute (separate key, issuer and audience);
+                        // no existing route starts with this prefix. See the PHASE 1 note.
+                        "/api/Integration/",
                     };
 
                     //Read Request Path from Context.

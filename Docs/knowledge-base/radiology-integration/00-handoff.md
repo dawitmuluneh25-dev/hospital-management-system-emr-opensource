@@ -340,16 +340,34 @@ commands; `MANIFEST.md` holds sizes, SHA-256 of every snapshot and the exclusion
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Decisions D1–D8, PACS/RIS conformance statements, AE-title/IP matrix, baseline legacy behaviour | **in progress** — nothing signed yet |
-| 1 | `RAD_INT_*` tables + incremental scripts, `IntegrationTokenConfig`, `ServiceIdentityAttribute`, `IRadiologyIntegrationService` skeleton, RIG service shell, audit + log redaction | not started — blocked on §9.1 |
+| 1 | `RAD_INT_*` tables + incremental scripts, `IntegrationTokenConfig`, `ServiceIdentityAttribute`, `IRadiologyIntegrationService` skeleton, RIG service shell, audit + log redaction | **built and verified 2026-12-17** — see §8.1. Safe to ship with flags off; not a substitute for the Phase 0 decisions |
 | 2 | C-STORE SCP, forward to PACS, STOW-RS inbound, study registration API, index, unmatched queue, outbox/retry, reconciliation | not started |
 | 3 | QIDO/WADO through RIG, viewer tokens, SPA study list, legacy coexistence | not started |
 | 4 | MLLP listener/sender, ADT^A08/A40, ORU^R01, message log, dead letter, operator screen | not started |
 | 5 | ORM^O01 both ways, accession correlation, MWL C-FIND SCP, legacy blob re-push | not started |
 | 6 | State machine, SLA timers, worklists, critical-result notification, dashboards, optional FHIR read API | not started |
 
+### 8.1 What Phase 1 actually contains
+
+Additive only; no legacy file's behaviour changes while the flags are `'0'`.
+
+| Area | Artefacts |
+|---|---|
+| Contracts (netstandard2.0) | `Code/Components/DanpheEMR.Contracts` — `RadiologyDtos`, `RadiologyConstants` (`RAD-{id:D8}` accession formatting, UID sanity check), `RadiologyScopes` + `ServiceIdentityClaims`, `RadiologyFlagKeys`, `Privacy/PhiRedactor` |
+| Integration domain (net461) | `Code/Components/DanpheEMR.RadiologyIntegration` — 10 `RAD_INT_*` entities, `RadiologyIntegrationDbContext` (derives from `AuditDbContext`, `AuditOptionMode.OptIn`), `RadiologyIntegrationService` (registration upsert, unmatched queue, manual link, workflow events, health), `IRadiologyIntegrationService` |
+| DDL | `Database/Incremental/RAD_INT_001_tables.sql`, `_002_indexes.sql`, `_003_seed_feature_flags.sql` — idempotent, version row, NO ACTION FKs |
+| EMR surface | `Filters/ServiceIdentityAttribute.cs` (HS256 service token, scope check, optional IP allowlist, fail-closed 503), `Controllers/RadiologyIntegration/IntegrationRadiologyController.cs` (machine, `/api/Integration/Radiology`), `RadiologyIntegrationController.cs` (session/SPA), `Services/RadiologyIntegration/RadiologyPhiDestructuringPolicy.cs` |
+| RIG (.NET 8) | `Code/RadiologyGateway` — host, options validation, `ServiceTokenProvider`, `EmrIntegrationClient`, `/health` + `/metrics`, `EmrHeartbeatService` |
+| Tests | `Code/RadiologyGateway/tests/…` (39 xUnit), `Code/Utilities/RadiologyIntegrationSmokeTest` (24-check net461 harness), plus the 19-check HTTP harness run against the live app |
+
+Four deviations from plan §18.5 were required and are recorded as DT-11, DT-12, DT-13. The most
+important is DT-13: service tokens were rejected as anonymous because `System.IdentityModel.Tokens.Jwt`
+5.1.4 remaps `sub`. It was caught only by driving the real HTTP surface — the direct-service smoke test
+cannot see a filter bug.
+
 Done and reviewable: the assessment, the plan, two published skills, the topology decision, the
-`.gitignore` correction, this knowledge pack. That is the entire deliverable so far — treat the plan as
-the specification, not as a record of work completed.
+`.gitignore` correction, this knowledge pack, and Phase 1 as listed above. Phases 2–6 remain
+specification, not work completed.
 
 ---
 
@@ -396,10 +414,11 @@ k6 for HTTP load. No Docker on this machine — plan a native install or add Doc
 | 2 | Capture the legacy baseline: viewer screenshots + an automated replay of the `POST /api/Dicom` JSON contract | A test exists that fails if the legacy ingest contract changes |
 | 3 | Get D1–D5 signed; D6–D8 with target dates | `12-decision-log.md` updated with approver and date |
 | 4 | Request vendor conformance statement, RIS spec, firewall/certificates | Requests raised and tracked |
-| 5 | Freeze `RAD_INT_*` DDL v1 and the 13 endpoint shapes as DTOs in `DanpheEMR.Contracts` | Scripts and DTOs reviewed; no code depends on guesses |
-| 6 | Name and place the `CORE_CFG_Parameters` `Radiology` flags | Every Phase 1 path has a flag that defaults off |
+| 5 | ~~Freeze `RAD_INT_*` DDL v1 and the 13 endpoint shapes as DTOs in `DanpheEMR.Contracts`~~ | **partly done** — DDL v1 and the Phase 1 DTOs are frozen and verified; the Phase 2–6 endpoint shapes are still illustrative |
+| 6 | ~~Name and place the `CORE_CFG_Parameters` `Radiology` flags~~ | **done** — five flags seeded by `RAD_INT_003`, each defaulting to `'0'`, asserted by the smoke and HTTP harnesses |
 | 7 | Stand up the test PACS and MLLP simulator | A synthetic study moves modality → RIG placeholder → PACS in a spike |
 | 8 | Add the server build + RIG publish + test stage to CI | Pipeline fails when the server build fails |
+| 9 | Configure the audit sink for `RadiologyIntegrationDbContext` (SQL table, or a file path with rotation) | No audit file lands in the process working directory; retention is bounded (§15.10) |
 
 Then Phase 1, exactly as scoped in plan §16.
 
@@ -448,8 +467,11 @@ Then Phase 1, exactly as scoped in plan §16.
 
 - Read the two skills before writing code: `danphe-emr-dotnet-stack` (how) and
   `danphe-radiology-interop` (what, and what must not change).
-- Never claim a build, lint, test or DDL apply passed without command output. `msbuild`, `sqlcmd` and
-  `dotnet` are not on `PATH` here; say so instead of implying a green gate.
+- Never claim a build, lint, test or DDL apply passed without command output. `msbuild` and `sqlcmd`
+  are absent here, but the build gate runs through `%USERPROFILE%\.dotnet\dotnet.exe` with
+  `TargetFrameworkRootPath` (see §3.5) and DDL applies through `System.Data.SqlClient` from PowerShell —
+  so "the gate could not run" is no longer an acceptable excuse for the server build. Only the Angular
+  build and anything needing a real PACS/Docker remain unrunnable.
 - Never edit `bin/`, `obj/`, `packages/`, `node_modules/`, `dist/`, `Logs/`. Never recursively scan them.
 - Do not touch `RadiologyController`, `DicomController`, `Startup.cs`'s existing middleware order, or any
   `RAD_*`/`DCM_*` shape. New routes, new tables, new files.
@@ -541,10 +563,21 @@ in §5.1) or keep their values in a local override.
 **15.4 Nothing is pushed.** The four commits and the `pre-radiology` tag exist only in this clone. The
 fork's default branch is still at `35195140` until someone pushes.
 
-**15.5 No gate has actually run.** The clean tree is not a green build: `msbuild` and `sqlcmd` are
-absent and `dotnet` is off `PATH` on this machine. The cleanup changed no source file, so the build is
-expected to behave exactly as before — but that expectation is unverified here and should be confirmed
-with one server build and one Angular build on a machine that has the toolchain.
+**15.5 Gates have now run, with the numbers below.** Superseded on 2026-12-17: this section
+previously said no gate had run because `msbuild`/`sqlcmd` are absent and `dotnet` is off `PATH`. The
+build gate *is* runnable here through the SDK at `%USERPROFILE%\.dotnet\dotnet.exe`, and it was used.
+
+| Gate | Command | Result |
+|---|---|---|
+| net461 build | `dotnet build Code\Solutions\DanpheEMR.sln -v m "/p:TargetFrameworkRootPath=…\microsoft.netframework.referenceassemblies.net461\1.0.3\build\"` | **Build succeeded**, `12184 Warning(s) 0 Error(s)`, 25:01 (full solution, includes the two new projects) |
+| EMR rebuild after the token fix | same command, `Code\Websites\DanpheEMR\DanpheEMR.csproj` only | **Build succeeded**, `12183 Warning(s) 0 Error(s)`, 08:17 |
+| RIG build + unit tests | `dotnet build` / `dotnet test Code\RadiologyGateway\DanpheRadiologyGateway.sln` | build succeeded; **39/39 tests passed** |
+| DDL idempotency | `RAD_INT_001..003` applied twice to a scratch DB, then to `DanpheEMR_Opensource` | 10 tables, 19 indexes, 3 FKs, 5 flags all `'0'`, 3 version rows — second run no error |
+| Service behaviour (net461) | `RadiologyIntegrationSmokeTest` console harness against a scratch DB | **24/24 checks pass**, exit 0 |
+| HTTP surface (end to end) | live EMR + HS256 service token, 19 checks | **19/19 pass**, exit 0 — 401 without token / wrong key / wrong issuer, 403 without scope, 200 health, 503 while the flag is off, 200 registration + idempotent replay + read-back, 400 invalid UID |
+
+Still **not** run: the Angular build (no `node_modules` install performed here), a real test PACS
+(`dotnet`/Orthanc absent), and the legacy `POST /api/Dicom` contract replay (backlog item 2).
 
 **15.6 Local database gaps persist.** `Danphe_PACS` is still absent (PACS-backed screens fail on a
 missing catalog), and the shipped backup's `SoftwareLicense` row may still be expired. Neither is a
@@ -564,3 +597,15 @@ their content is still in history.
 **15.9 The pack and the skills are duplicated on purpose.** `02` and `04`–`10` are snapshots. If the plan
 or either skill changes, re-copy them and regenerate the hashes (`README.md` has the commands,
 `MANIFEST.md` the expected values), otherwise a reader of the pack sees a stale design.
+
+**15.10 The audit sink is unconfigured — a real Phase 2 blocker, not cosmetic.**
+`RadiologyIntegrationDbContext` carries `[AuditDbContext(Mode = AuditOptionMode.OptIn)]` and no data
+provider, so Audit.NET falls back to `FileDataProvider`, which writes
+`{yyyyMMddHHmmss}_{ticks}.json` into the **process working directory**. Running the smoke harness put six
+such files in the repository root; under IIS the same default drops them next to `web.config`, where they
+accumulate without rotation and with no retention limit. The payload is study metadata (accession, study
+UID, patient link), not pixels, but it is still clinical metadata in a web-served directory.
+Actions taken: the six files were removed and a `.gitignore` rule now blocks the file pattern so test runs
+cannot commit them. Not yet done: choose the sink (SQL table in the EMR, or file under a configured path
+with rotation) and set it explicitly in the context's constructor — do this before Phase 2 writes study
+rows in a hospital. Do not "fix" it by changing the shared legacy `AuditDbContext`.
