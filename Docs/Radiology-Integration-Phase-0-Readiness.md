@@ -44,6 +44,9 @@ gateway speaks to the PACS depends on both.
 3. If a decision goes against its recommendation, stop the affected phase and re-plan it. Do **not**
    proceed with the recommendation while the log says otherwise — a phase that implements a different
    answer than the log records is a defect.
+4. To actually run the signing meeting — invite text, attendee list, minute-by-minute agenda, the
+   pre-meeting requests that must go out first, and the log block to paste afterwards — use
+   `Radiology-Integration-Signing-Meeting-Pack.md`.
 
 ---
 
