@@ -1,0 +1,50 @@
+# DICOM Conformance Statement
+**Product / Commercial Name(s):** [Name]  
+**Version(s) & Optional Features:** [Version, feature flags]  
+**Document Date:** [YYYY-MM-DD]  
+**Document Revision:** [e.g., 1.0]  
+**Manufacturer / Vendor:** [Organization]  
+
+## 1. Overview
+- **Intended Use & Summary:** [What the modality, PACS, workstation, or service does]
+- **Supported Roles:** [Network SCU/SCP, Media FSC/FSU/FSR, Web services]
+- **Conformance Claim:** [Standard version referenced]
+
+## 2. Table of Contents
+[Auto-generated or manual section list]
+
+## 3. Conformance Statement Summary
+
+| Service / Function | SCU (User) | SCP (Provider) | Notes / Profiles |
+|---|---|---|---|
+| Verification | Yes / No | Yes / No | [e.g., C-ECHO] |
+| Storage | Yes / No | Yes / No | [SOP Classes] |
+| Query/Retrieve | Yes / No | Yes / No | [Patient/Study Root] |
+| Modality Worklist | Yes / No | Yes / No | [C-FIND] |
+| MPPS | Yes / No | Yes / No | [N-CREATE / N-SET] |
+| Storage Commitment | Yes / No | Yes / No | [Push Model] |
+
+## 4. Networking
+- **Application Entities (AEs):** [AE Title, role, max simultaneous associations, port behavior]
+- **Association Establishment Policies:** [Timeouts, PDU size, retry logic]
+- **Network Services & Real-World Activities:** [Data flow diagrams + per-activity SOP Classes, Transfer Syntaxes, Presentation Contexts]
+- **Configuration:** [Configurable AE titles, ports, TLS/security profiles]
+
+## 5. Media Storage
+- **Application Profiles:** [e.g., General Purpose CD-R, DVD]
+- **Media Services:** [FSC / FSU / FSR support]
+
+## 6. Security Profiles
+- **Transport & Authentication:** [TLS versions, cipher suites, audit logging, de-identification options]
+
+## 7. Extensions, Specializations, and Privatizations
+- **Private Attributes / SOP Classes:** [Tag blocks, VR, creator IDs, impact on interoperability]
+
+## 8. Support of Extended Character Sets
+- **Character Repertoires:** [e.g., ISO_IR 100, UTF-8 / ISO_IR 192]
+
+## 9. Codes and Controlled Terminology
+- **Coding Schemes:** [SNOMED, RadLex, DCM, local extensions]
+
+## 10. Annexes
+- [Sample headers, error codes, migration notes]

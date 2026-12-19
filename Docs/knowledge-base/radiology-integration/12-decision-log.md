@@ -6,6 +6,39 @@ with the authority named acts — not when implementation makes it convenient.
 
 ## 1. Decisions taken
 
+### 1.1 Phase 0 sign-off
+
+Signed at the Phase 0 decision meeting. These are organisational decisions, not design opinions: each
+one is a fact about the hospital that no amount of code could establish. Seven were signed on
+2026-12-20; **D2 was not signed and remains open** (§2) because it cannot be answered without the PACS
+vendor's conformance statement.
+
+| ID | Decision | Result | Date | Approver | Bearing on the build |
+|---|---|---|---|---|---|
+| **D1** | Order ownership: EMR-owned until a RIS is procured | **followed** | 2026-12-20 | Dereje Welde (radiology head) | Accession stays `RAD-{ImagingRequisitionId:D8}`; `RAD_PatientImagingRequisition` stays the single authority; no external order intake is built |
+| **D3** | Viewer: keep legacy Cornerstone 2.2.8 for existing studies, add a separate DICOMweb route for new ones | **followed** | 2026-12-20 | Dereje Welde (radiology head) | Legacy viewer and `DCM_DicomFiles` remain readable permanently (DT-2); Phase 3 adds a route, does not replace a component |
+| **D4** | Pixel storage: PACS-only for new studies; `DCM_DicomFiles` frozen | **followed** (confirmation) | 2026-12-20 | Fitsum G (IT lead) | Confirms DT-3, which is already implemented; `StorageBackend='PACS'` is the path for new studies |
+| **D5** | Gateway runtime: .NET 8 Windows Service | **followed** (confirmation) | 2026-12-20 | Fitsum G (IT lead) | Confirms DT-1; `Code/RadiologyGateway` is the delivered topology, not a prototype |
+| **D6** | Patient identity: `PatientCode` authoritative, written stability statement on file; studies match by default | **followed** | 2026-12-20 | Dawit K (administration) | Matching proceeds without human interposition; `RAD_INT_UnmatchedStudy` stays as the safety net for identity failures, not as the normal path |
+| **D7** | De-identification/export: not in scope now; trigger is the first teaching or research request | **followed** | 2026-12-30 | Dawit M (compliance) | No PS3.15 Annex E pipeline is built in Phase 6 unless that trigger fires |
+| **D8** | Legacy controller hardening: approve as a separate change, scheduled after Phase 2 has coverage | **followed** | 2026-12-21 | Fitsum G (IT security) | `[AuthorizationFilter]` is **not** added by this programme; the exposure stays open until that separate change lands |
+| **D2** | What the PACS speaks: DIMSE, DICOMweb, or both; on-premise or cloud | **open** | — | PACS vendor | See §2. Blocks outbound design, certificate scope and the firewall rules for the archive |
+
+Three records worth keeping with the signatures:
+
+- **D6 is only as strong as the statement behind it.** The decision above records that a written
+  stability statement is on file. If that document does not actually exist and cannot be produced, D6
+  reverts to "unmatched by default" — every inbound study queued for manual linkage — which is a
+  staffing commitment, not a configuration change. **Attach the statement to this repository before
+  Phase 2 go-live.**
+- **D7 and D8 carry later dates than the meeting** (2026-12-30 and 2026-12-21). Recorded as supplied;
+  if those are typos for the meeting date they should be corrected, because the log's dates are the
+  audit trail.
+- **No decision was taken against its recommendation**, so no phase is stopped and no re-plan is
+  triggered by §3's rule.
+
+### 1.2 Design decisions taken during implementation
+
 | ID | Decision | Rationale | Recorded in |
 |---|---|---|---|
 | **DT-1** | The PACS/RIS integration runs in a **separate process** (Radiology Integration Gateway, .NET 8 Windows Service), not inside the IIS web app | IIS recycles app pools, so no long-lived DIMSE/MLLP session can live there; DICOM/HL7 libraries target modern frameworks; modality and RIS traffic must not be exposed through the web tier; mirrors the existing out-of-process LIS pattern | plan §5.3 |
@@ -22,18 +55,17 @@ with the authority named acts — not when implementation makes it convenient.
 | **DT-12** | `"/api/Integration/"` is added to `ExceptionMiddleware`'s `pathPrefixes` (session-expiry bypass) | That middleware throws `SessionExpiredException` whenever `Session.Get<RbacUser>("currentuser")` is null, so a machine call would fail before reaching `ServiceIdentityAttribute`. The bypass is scoped to a prefix that no pre-existing route used, and `/api/Integration/` remains gated by service identity — the session is bypassed, not authentication | `Middlewares/ExceptionMiddleware.cs` (comment on the entry), Phase 1 note |
 | **DT-13** | `ServiceIdentityAttribute` clears `JwtSecurityTokenHandler.InboundClaimTypeMap` before validating a service token | `System.IdentityModel.Tokens.Jwt` 5.1.4 (the version this app resolves transitively) remaps inbound short claim names to WS-Federation URIs — `sub` becomes `ClaimTypes.NameIdentifier`. With the default map, the `sub` lookup silently misses and **every well-formed service token is rejected as anonymous**. Found by end-to-end verification, not by review: the `net461` smoke test exercises the service directly and never passed through the filter | `Filters/ServiceIdentityAttribute.cs` (comment at the handler), this log |
 
-## 2. Decisions still open (block Phase 1)
+## 2. Decisions still open
 
-| ID | Question | Why it matters | Decision owner |
-|---|---|---|---|
-| **D1** | Order ownership: EMR-owned (`ORM^O01` out) or RIS-owned (`ORM^O01` in)? | Determines which side generates accession numbers and where reports are authored — the two things every interface keys on | Radiology head + IT |
-| **D2** | What does the PACS actually offer: STOW-RS/WADO-RS, or DIMSE only? On-premise or cloud? | Picks the primary transport per endpoint, and cloud affects TLS, latency and egress cost. Requires the vendor conformance statement | Radiology vendor |
-| **D3** | Viewer: extend the existing Cornerstone 2.x component to DICOMweb, adopt cornerstone3D, or embed OHIF? | Licensing, browser support and effort differ substantially; also decides whether transcoding is needed | Radiology head + IT |
-| **D4** | Pixel storage for new studies: confirm PACS-only (recommended) versus continued SQL blobs | Reverses the largest performance decision if answered the other way; affects backup size and DR | IT + radiology head |
-| **D5** | Gateway runtime: .NET 8 Windows Service (recommended) versus a net461 service reusing `DanpheEMR.DalLayer` | net461 would force old DICOM/HL7 libraries and sharing EF6 models across processes | IT |
-| **D6** | Patient identity: is `PatientCode` authoritative and stable enterprise-wide? Is an MPI planned? | Without a stable identifier, unmatched studies become the normal case and the reconciliation queue carries clinical risk | Hospital administration |
-| **D7** | De-identification/export: is there a teaching or research export need that requires PS3.15 Annex E now? | Adds a separate de-identification flow and its audit obligations | Compliance |
-| **D8** | Security hardening of legacy controllers: approve as a separate change? | Adding `[AuthorizationFilter]` to existing endpoints changes behaviour and would violate the project constraint if bundled here | IT security |
+**One of eight.** D1, D3–D8 were signed on 2026-12-20 (D7 dated 2026-12-30, D8 dated 2026-12-21) — see §1.1.
+
+| ID | Question | Why it matters | Decision owner | What unblocks it |
+|---|---|---|---|---|
+| **D2** | What does the PACS actually offer: STOW-RS/WADO-RS, or DIMSE only? On-premise or cloud? | Picks the primary transport per endpoint, and cloud affects TLS, latency and egress cost. Also fixes the certificate scope and the archive firewall rules | Radiology vendor | The vendor's DICOM conformance statement. The Orthanc 1.13.1 and dcm4chee Arc 5.36 documents in the repository root describe the **test** archives; they do not answer this for the production PACS |
+
+Until D2 is signed, the C-STORE SCU forwarder is built to the DIMSE floor only (C-STORE + C-FIND,
+which every candidate answer requires) and DICOMweb forwarding stays unimplemented — building it now
+would be implementing a guess and would breach §3's rule.
 
 ## 3. How these are used
 

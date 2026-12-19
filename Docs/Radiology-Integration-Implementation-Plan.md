@@ -522,16 +522,31 @@ Sequencing rationale: each phase is independently shippable and reversible; Phas
 
 ---
 
-## 17. Open decisions (needed before Phase 1)
+## 17. Open decisions
 
-1. **Order ownership:** EMR-owned (ORM^O01 out) or RIS-owned (ORM^O01 in)? Determines which side generates accessions and where reports are authored.
-2. **PACS product and services:** does it offer STOW-RS/WADO-RS, or DIMSE only? Is it on-premise or cloud (affects TLS, latency, egress)?
-3. **Viewer:** extend the existing Cornerstone 2.x component to DICOMweb, adopt cornerstone3D, or embed OHIF? Licensing and browser support differ.
-4. **Pixel storage for new studies:** confirm PACS-only (recommended) versus continued SQL blobs.
-5. **Gateway runtime:** .NET 8 Windows Service (recommended) versus net461 service reusing `DanpheEMR.DalLayer`.
-6. **Patient identity:** is `PatientCode` authoritative and stable across the enterprise? Is an MPI planned?
-7. **De-identification/export:** any teaching or research export need that requires PS3.15 Annex E now?
-8. **Security hardening of legacy controllers:** approve as a separate change (adding `[AuthorizationFilter]` to existing endpoints changes behaviour and is out of scope here).
+**Status: 7 of 8 signed on 2026-12-20** — the authoritative record, with approvers and dates, is
+`12-decision-log.md` §1.1. Only D2 remains open. This list is kept as the decision statement; if it
+disagrees with the log, the log wins and this section is the defect.
+
+1. **Order ownership** — **signed: EMR-owned until a RIS is procured** (radiology head, 2026-12-20).
+   Accession stays `RAD-{ImagingRequisitionId:D8}`; Phase 5 builds no external order intake.
+2. **PACS product and services** — **OPEN.** Does it offer STOW-RS/WADO-RS, or DIMSE only? On-premise
+   or cloud (affects TLS, latency, egress)? Blocked on the vendor conformance statement. The test-PACS
+   documents in the repository root do not answer it.
+3. **Viewer** — **signed: keep Cornerstone 2.2.8 for legacy studies, add a separate DICOMweb route for
+   new studies** (radiology head, 2026-12-20). No component is replaced.
+4. **Pixel storage for new studies** — **signed: PACS-only confirmed, `DCM_DicomFiles` frozen** (IT lead,
+   2026-12-20). Confirms DT-3.
+5. **Gateway runtime** — **signed: .NET 8 Windows Service confirmed** (IT lead, 2026-12-20). Confirms DT-1
+   and the `Code/RadiologyGateway` topology.
+6. **Patient identity** — **signed: `PatientCode` authoritative against a written stability statement
+   on file; studies match by default** (administration, 2026-12-20). The statement itself must be added
+   to the repository before Phase 2 go-live; without it this decision reverts to unmatched-by-default.
+7. **De-identification/export** — **signed: not in scope now**, trigger is the first teaching or research
+   request (compliance, dated 2026-12-30).
+8. **Security hardening of legacy controllers** — **signed: approved as a separate change**, scheduled
+   after Phase 2 has coverage (IT security, dated 2026-12-21). `[AuthorizationFilter]` is not added by
+   this programme; the current exposure remains recorded and open.
 
 ---
 

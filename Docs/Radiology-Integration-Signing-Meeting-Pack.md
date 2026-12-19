@@ -219,17 +219,20 @@ the reason for a "no" is written down verbatim.
 
 ## 6. The record — what to type into `12-decision-log.md`
 
+> **Filled 2026-12-20.** The authoritative record is now `12-decision-log.md` §1.1; this block is kept
+> as the template it was filled from, not as the source of truth.
+
 Per the readiness brief §2: move the row from §2 (open) to §1 (taken); add date and approver; **leave
 the superseded row visible rather than editing history**.
 
 ```
-| D1 | Order ownership | EMR-owned until a RIS is procured | followed | 2026-12-__ | <radiology head, name> |
-| D3 | Viewer | Legacy Cornerstone 2.2.8 kept; separate DICOMweb route for new studies | followed | 2026-12-__ | <radiology head, name> |
-| D4 | Pixel storage | PACS-only for new studies; DCM_DicomFiles frozen | followed (confirmation) | 2026-12-__ | <IT lead, name> |
-| D5 | Gateway runtime | .NET 8 Windows Service | followed (confirmation) | 2026-12-__ | <IT lead, name> |
-| D6 | Patient identity | <followed → PatientCode authoritative with statement on file / rejected → unmatched-by-default> | <followed|rejected> | 2026-12-__ | <administration, name> |
-| D7 | De-identification | Not in scope now; trigger = first research request | followed | 2026-12-__ | <compliance, name> |
-| D8 | Legacy hardening | Separate change, scheduled after Phase 2 coverage | followed | 2026-12-__ | <IT security, name> |
+| D1 | Order ownership | EMR-owned until a RIS is procured | followed | 2026-12-20 | radiology head, Dereje welde |
+| D3 | Viewer | Legacy Cornerstone 2.2.8 kept; separate DICOMweb route for new studies | followed | 2026-12-20 | radiology head,Dereje welde |
+| D4 | Pixel storage | PACS-only for new studies; DCM_DicomFiles frozen | followed (confirmation) | 2026-12-20| <IT lead, Fitsum G |
+| D5 | Gateway runtime | .NET 8 Windows Service | followed (confirmation) | 2026-12-20_ | <IT lead, Fitsum G |
+| D6 | Patient identity | <followed → PatientCode authoritative with statement on file matched-by-default> | followed | 2026-12-20 | administration, Dawit K |
+| D7 | De-identification | Not in scope now; trigger = first research request | followed | 2026-12-30 | <compliance, Dawit M |
+| D8 | Legacy hardening | Separate change, scheduled after Phase 2 coverage | followed | 2026-12-21 | <IT security, Fitsum G |
 ```
 
 If any decision goes **against** its recommendation, the rule from §2 applies: stop the affected phase

@@ -453,7 +453,7 @@ k6 for HTTP load. No Docker on this machine — plan a native install or add Doc
 |---|---|---|
 | 1 | ~~Commit the tree; tag `pre-radiology`~~ | **done** — four commits, clean tree, tag `pre-radiology` (§5.1, §14) |
 | 2 | ~~Capture the legacy baseline: viewer screenshots + an automated replay of the `POST /api/Dicom` JSON contract~~ | **test done, screenshots open** — `Code/Utilities/LegacyDicomContractTest` freezes the payload, the four models and the controller contract (23 checks, fails on injected drift); the viewer/report screenshots still need a human sitting (`Docs/Radiology-Integration-Phase-0-Readiness.md` §6) |
-| 3 | Get D1–D5 signed; D6–D8 with target dates | `12-decision-log.md` updated with approver and date |
+| 3 | ~~Get D1–D5 signed; D6–D8 with target dates~~ | **done 2026-12-20 for D1, D3–D8** (all followed their recommendations); **D2 still open** — needs the vendor conformance statement, and it alone blocks outbound design. D6 also needs its written `PatientCode` statement attached to the repo, and the D7/D8 dates (2026-12-30, 2026-12-21) look like typos worth confirming |
 | 4 | Request vendor conformance statement, RIS spec, firewall/certificates | Requests raised and tracked |
 | 5 | ~~Freeze `RAD_INT_*` DDL v1 and the 13 endpoint shapes as DTOs in `DanpheEMR.Contracts`~~ | **partly done** — DDL v1 and the Phase 1 DTOs are frozen and verified; the Phase 2–6 endpoint shapes are still illustrative |
 | 6 | ~~Name and place the `CORE_CFG_Parameters` `Radiology` flags~~ | **done** — five flags seeded by `RAD_INT_003`, each defaulting to `'0'`, asserted by the smoke and HTTP harnesses |

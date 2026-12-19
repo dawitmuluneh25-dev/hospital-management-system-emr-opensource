@@ -17,21 +17,22 @@ D1–D8), `00-handoff.md` §9 (prerequisites) and §10 (backlog).
 |---|---|---|
 | Legacy ingest baseline captured **with a test** | **done** | `Code/Utilities/LegacyDicomContractTest` — 23 checks, exit 0; drift injection fails it (exit 1) |
 | Build gate runnable on the build host | **done** | `dotnet` 8.0.302 + net461 reference assemblies; solution builds with 0 errors |
-| Order ownership decided (D1) | **open** | §3 below |
+| Order ownership decided (D1) | **signed 2026-12-20** — EMR-owned | `12-decision-log.md` §1.1 |
 | PACS/RIS capability confirmed (D2) | **open — external** | needs the vendor conformance statement |
-| Viewer strategy decided (D3) | **open** | §3 below |
-| Pixel storage confirmed (D4) | **open — recommendation already implemented behind flags** | DT-3 |
-| Gateway runtime confirmed (D5) | **open — recommendation already implemented** | DT-1 |
-| Patient identity confirmed (D6) | **open — hospital administration** | §3 below |
-| De-identification scope (D7) | **open — compliance** | §3 below |
-| Legacy controller hardening (D8) | **open — IT security** | §3 below |
+| Viewer strategy decided (D3) | **signed 2026-12-20** — legacy viewer kept, DICOMweb route added | `12-decision-log.md` §1.1 |
+| Pixel storage confirmed (D4) | **signed 2026-12-20** — PACS-only confirmed | `12-decision-log.md` §1.1, DT-3 |
+| Gateway runtime confirmed (D5) | **signed 2026-12-20** — .NET 8 service confirmed | `12-decision-log.md` §1.1, DT-1 |
+| Patient identity confirmed (D6) | **signed 2026-12-20** — statement on file; the document itself is still to be attached | `12-decision-log.md` §1.1 |
+| De-identification scope (D7) | **signed** (dated 2026-12-30) — not in scope now | `12-decision-log.md` §1.1 |
+| Legacy controller hardening (D8) | **signed** (dated 2026-12-21) — separate change | `12-decision-log.md` §1.1 |
 | AE-title / IP matrix | **template ready**, values need the network owner | §4 |
 | Firewall and certificate requests raised | **open — IT** | `11-configuration-guide.md` §4–5 |
 | Conformance statements reviewed | **open — vendor** | §5 |
 
-Nothing in Phase 1 is blocked by the open items: it is built, merged and verified behind flags that
-default to `'0'` (commit `31287aba`). **Phase 2 is blocked by D2 and D5**, because the transport the
-gateway speaks to the PACS depends on both.
+Nothing in Phase 1 was blocked by the open items: it is built, merged and verified behind flags that
+default to `'0'` (commit `31287aba`). **Phase 2 is now blocked by D2 alone** — D5 is signed, so the
+gateway topology is settled; what remains unknown is which transport the production PACS accepts. That
+is a vendor document, not a decision anyone here can take.
 
 ---
 
@@ -233,7 +234,10 @@ Not automated, needs a human, one sitting, before Phase 2:
 
 ## 7. Phase 0 exit checklist
 
-- [ ] D1–D5 signed in `12-decision-log.md` (date + approver), D6–D8 given owners and target dates
+- [x] D1, D3–D8 signed in `12-decision-log.md` with date and approver (all followed their
+      recommendations; no phase is stopped) — **D2 still open**, blocked on the vendor conformance
+      statement
+- [ ] D2 signed
 - [ ] PACS conformance statement received and reviewed against §3 D2
 - [ ] AE-title / IP matrix (§4) complete, every row owned
 - [ ] Firewall and certificate requests raised
