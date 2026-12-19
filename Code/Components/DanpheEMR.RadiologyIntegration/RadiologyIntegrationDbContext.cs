@@ -1,5 +1,9 @@
+using System;
 using System.Data.Entity;
+using System.IO;
+using Audit.Core;
 using Audit.EntityFramework;
+using DanpheEMR.RadiologyIntegration.Audit;
 using DanpheEMR.RadiologyIntegration.Entities;
 
 namespace DanpheEMR.RadiologyIntegration
@@ -65,6 +69,13 @@ namespace DanpheEMR.RadiologyIntegration
             Database.SetInitializer<RadiologyIntegrationDbContext>(null);
         }
 
+        /// <summary>
+        /// Directory that receives this context's audit trail. Anchored to the application base
+        /// directory, never the working directory.
+        /// </summary>
+        private static readonly string AuditDirectory = Path.Combine(
+            AppDomain.CurrentDomain.BaseDirectory, "Logs", "radiology-audit");
+
         /// <summary>Creates the context over an EMR connection string.</summary>
         /// <param name="connectionString">Connection string resolved from configuration by the host.</param>
         public RadiologyIntegrationDbContext(string connectionString) : base(connectionString)
@@ -73,6 +84,13 @@ namespace DanpheEMR.RadiologyIntegration
             // navigation properties, and proxy objects would leak into audit serialisation.
             this.Configuration.LazyLoadingEnabled = false;
             this.Configuration.ProxyCreationEnabled = false;
+
+            // Audit.NET's default file provider writes {yyyyMMddHHmmss}_{ticks}.json into the current
+            // working directory. Under IIS that is the site root, so audit events would pile up beside
+            // web.config and be fetchable if the folder is browsable. Point the sink at an explicit,
+            // application-owned folder instead (hand-off finding 15.10). Setting it per context keeps
+            // the change local: Audit.Core.Configuration is process-wide and shared with other modules.
+            this.AuditDataProvider = new FileAuditDataProvider(AuditDirectory);
         }
 
         /// <inheritdoc />

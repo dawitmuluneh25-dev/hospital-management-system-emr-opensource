@@ -459,7 +459,7 @@ k6 for HTTP load. No Docker on this machine — plan a native install or add Doc
 | 6 | ~~Name and place the `CORE_CFG_Parameters` `Radiology` flags~~ | **done** — five flags seeded by `RAD_INT_003`, each defaulting to `'0'`, asserted by the smoke and HTTP harnesses |
 | 7 | Stand up the test PACS and MLLP simulator | A synthetic study moves modality → RIG placeholder → PACS in a spike |
 | 8 | Add the server build + RIG publish + test stage to CI | Pipeline fails when the server build fails |
-| 9 | Configure the audit sink for `RadiologyIntegrationDbContext` (SQL table, or a file path with rotation) | No audit file lands in the process working directory; retention is bounded (§15.10) |
+| 9 | ~~Configure the audit sink for `RadiologyIntegrationDbContext`~~ | **location done** — explicit application-owned folder, verified; **retention still open** (one file per event, no rotation) (§15.10) |
 
 Then Phase 1, exactly as scoped in plan §16.
 
@@ -647,7 +647,23 @@ provider, so Audit.NET falls back to `FileDataProvider`, which writes
 such files in the repository root; under IIS the same default drops them next to `web.config`, where they
 accumulate without rotation and with no retention limit. The payload is study metadata (accession, study
 UID, patient link), not pixels, but it is still clinical metadata in a web-served directory.
-Actions taken: the six files were removed and a `.gitignore` rule now blocks the file pattern so test runs
-cannot commit them. Not yet done: choose the sink (SQL table in the EMR, or file under a configured path
-with rotation) and set it explicitly in the context's constructor — do this before Phase 2 writes study
-rows in a hospital. Do not "fix" it by changing the shared legacy `AuditDbContext`.
+**Resolved 2026-12-19.** The sink is now explicit: `RadiologyIntegrationDbContext` sets
+`AuditDataProvider` to `FileAuditDataProvider`, which writes one JSON file per event into
+`{application base}/Logs/radiology-audit` — anchored to `AppDomain.CurrentDomain.BaseDirectory`, never
+the working directory. It is a local provider rather than `Audit.Core.FileDataProvider` because that
+type is not in the Audit.NET assembly this project references, and `.gitignore` already blocks the old
+`{timestamp}_{ticks}.json` pattern for anyone running pre-fix binaries.
+
+Verified by running the smoke harness from an unrelated temporary directory: **24/24 checks pass, zero
+JSON files in the working directory, six audit files in the application folder.** The provider is
+write-only (Audit.NET's `GetEvent` is not virtual in 14.0.2), which is fine because nothing reads the
+trail back through Audit.NET.
+
+Still open, and deliberately so: **retention**. One file per event with no rotation is adequate for
+Phase 1 volumes and unacceptable for a live department. Choose the long-term sink (a SQL table, or file
+with a retention job) before the flags are switched on in a hospital. Do not "fix" it by changing the
+shared legacy `AuditDbContext`.
+
+The same trap existed in the gateway: a relative `Gateway:Dicom:StorageDirectory` resolved against the
+working directory, so a Windows Service and a console launch would stage patient imaging data in
+different places. `DicomInbox` now anchors relative paths to `AppContext.BaseDirectory`.

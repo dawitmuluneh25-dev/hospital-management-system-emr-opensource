@@ -89,7 +89,17 @@ public sealed class DicomInbox
     public DicomInbox(IOptions<GatewayOptions> options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _root = Path.GetFullPath(options.Value.Dicom.StorageDirectory);
+
+        string configured = options.Value.Dicom.StorageDirectory;
+
+        // A relative path must not resolve against the working directory: a Windows Service and a
+        // console launch have different working directories, and the failure mode is patient data
+        // written somewhere nobody chose. Anchor relative paths to the application directory.
+        _root = Path.GetFullPath(
+            Path.IsPathRooted(configured)
+                ? configured
+                : Path.Combine(AppContext.BaseDirectory, configured));
+
         Directory.CreateDirectory(_root);
     }
 
