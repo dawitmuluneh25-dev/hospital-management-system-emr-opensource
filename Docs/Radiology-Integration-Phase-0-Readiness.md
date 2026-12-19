@@ -78,6 +78,23 @@ changes when the recommendation is rejected, **Owner** who signs.
   failure mode for the WAN link — plus a decision on whether studies are cached locally.
 - **Owner**: Radiology vendor. **Needs**: the vendor's DICOM conformance statement — no substitute.
 
+**Evidence received 2026-12-19, test PACS only.** Two conformance knowledge bases are now in the
+repository root and reviewed: `orthanc-dicom-conformance-kb/` (Orthanc 1.13.1) and `dcm4chee-arc-kb/`
+(dcm4chee DICOM Archive 5.36). They settle the *test* harness question and constrain the design:
+
+| Product | Storage | Q/R | MWL | DICOMweb | Constraint it imposes |
+|---|---|---|---|---|---|
+| Orthanc 1.13.1 | C-STORE SCP **and** SCU | C-FIND/MOVE/GET in both roles | SCP only | plugin | Can act as a C-STORE SCU, so it can be the sender in a re-push test |
+| dcm4chee Arc 5 | Storage AE **SCP only** | Q/R AE **SCU only** | SCP | native QIDO/STOW/WADO | Cannot be assumed to push studies; any archive-to-archive re-push must not rely on its Storage AE |
+
+Two consequences worth noting in the meeting: the software supports the recommendation's DIMSE floor,
+so **the test side of D2 can be treated as answered**; and `dcm4chee-arc-kb/99-gotchas.md` records a
+conflict between that product's overview and its Q/R tables, so its Q/R roles must be confirmed against
+the running product before Phase 3 depends on them.
+
+What is **still** unanswered is the production PACS — and that is the part that decides the outbound
+design, the certificate and the firewall rules. Do not read the test-PACS evidence as closing D2.
+
 ### D3 — Viewer
 
 - **Q**: extend Cornerstone 2.2.8 to DICOMweb, adopt cornerstone3D, or embed OHIF?
