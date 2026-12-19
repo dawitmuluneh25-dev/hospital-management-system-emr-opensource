@@ -46,9 +46,13 @@ builder.Services.AddHostedService<EmrHeartbeatService>();
 // Inbound DIMSE. The inbox and its counters are singletons because the SCP, the retry loop, the
 // registration loop and /health must all observe the same state.
 builder.Services.AddSingleton<DicomScpState>();
+builder.Services.AddSingleton<DicomForwardState>();
 builder.Services.TryAddSingleton<DicomInbox>();
+builder.Services.TryAddSingleton<DicomForwardQueue>();
+builder.Services.AddSingleton<DicomForwarder>();
 builder.Services.AddHostedService<DicomScpHost>();
 builder.Services.AddHostedService<InboxRegistrationService>();
+builder.Services.AddHostedService<DicomForwardService>();
 
 WebApplication app = builder.Build();
 
@@ -86,7 +90,13 @@ else
         options.ServiceName, options.Emr.BaseUrl);
 }
 
-app.MapGet("/health", (GatewayHealthState state, DicomScpState dicom, IOptions<GatewayOptions> gateway, TimeProvider clock) =>
+app.MapGet("/health", (
+    GatewayHealthState state,
+    DicomScpState dicom,
+    DicomForwardState forward,
+    DicomForwardQueue forwardQueue,
+    IOptions<GatewayOptions> gateway,
+    TimeProvider clock) =>
 {
     IReadOnlyList<string> configProblems = gateway.Value.Validate();
     var lastHealth = state.LastHealth;
@@ -130,6 +140,19 @@ app.MapGet("/health", (GatewayHealthState state, DicomScpState dicom, IOptions<G
             lastInstanceUtc = dicom.LastInstanceUtc,
             lastError = dicom.LastError
         },
+        pacs = new
+        {
+            enabled = gateway.Value.Pacs.Enabled,
+            running = forward.Running,
+            target = forward.Target,
+            pending = forwardQueue.PendingCount(),
+            sent = forward.Sent,
+            failures = forward.Failures,
+            deadLettered = forward.DeadLettered,
+            deadLetterOnDisk = forwardQueue.DeadLetterCount(),
+            lastSuccessUtc = forward.LastSuccessUtc,
+            lastError = forward.LastError
+        },
         emr = new
         {
             baseUrl = gateway.Value.Emr.BaseUrl,
@@ -151,7 +174,14 @@ app.MapGet("/health", (GatewayHealthState state, DicomScpState dicom, IOptions<G
     });
 });
 
-app.MapGet("/metrics", (GatewayHealthState state, DicomScpState dicomState, ServiceTokenProvider tokens, IOptions<GatewayOptions> gateway, TimeProvider clock) =>
+app.MapGet("/metrics", (
+    GatewayHealthState state,
+    DicomScpState dicomState,
+    DicomForwardState forwardState,
+    DicomForwardQueue forwardQueue,
+    ServiceTokenProvider tokens,
+    IOptions<GatewayOptions> gateway,
+    TimeProvider clock) =>
 {
     var lastHealth = state.LastHealth;
     var builder = new StringBuilder();
@@ -179,6 +209,12 @@ app.MapGet("/metrics", (GatewayHealthState state, DicomScpState dicomState, Serv
     Append("danphe_rig_dicom_instances_rejected_total", dicomState.InstancesRejected, "Instances refused by the C-STORE SCP.");
     Append("danphe_rig_dicom_registrations_succeeded_total", dicomState.RegistrationsSucceeded, "Studies registered in the EMR index.");
     Append("danphe_rig_dicom_registration_failures_total", dicomState.RegistrationFailures, "Registration attempts that failed and remain pending.");
+    Append("danphe_rig_pacs_forwarding_running", forwardState.Running ? 1 : 0, "1 when the outbound queue worker is running.");
+    Append("danphe_rig_pacs_pending", forwardQueue.PendingCount(), "Staged instances still owed to the archive.");
+    Append("danphe_rig_pacs_dead_letter", forwardQueue.DeadLetterCount(), "Instances dead-lettered and awaiting an operator.");
+    Append("danphe_rig_pacs_sent_total", forwardState.Sent, "Instances the archive acknowledged with Success.");
+    Append("danphe_rig_pacs_failures_total", forwardState.Failures, "Delivery attempts that failed and were rescheduled.");
+    Append("danphe_rig_pacs_dead_lettered_total", forwardState.DeadLettered, "Instances dead-lettered since start.");
 
     return Results.Text(builder.ToString(), "text/plain; version=0.0.4");
 });

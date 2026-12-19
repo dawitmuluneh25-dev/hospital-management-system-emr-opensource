@@ -342,7 +342,7 @@ commands; `MANIFEST.md` holds sizes, SHA-256 of every snapshot and the exclusion
 |---|---|---|
 | 0 | Decisions D1–D8, PACS/RIS conformance statements, AE-title/IP matrix, baseline legacy behaviour | **in progress** — engineering side closed (build gate, legacy contract test, decision brief); D1–D8 still unsigned. See `Docs/Radiology-Integration-Phase-0-Readiness.md` |
 | 1 | `RAD_INT_*` tables + incremental scripts, `IntegrationTokenConfig`, `ServiceIdentityAttribute`, `IRadiologyIntegrationService` skeleton, RIG service shell, audit + log redaction | **built and verified 2026-12-17** — see §8.1. Safe to ship with flags off; not a substitute for the Phase 0 decisions |
-| 2 | C-STORE SCP, forward to PACS, STOW-RS inbound, study registration API, index, unmatched queue, outbox/retry, reconciliation | not started |
+| 2 | C-STORE SCP, forward to PACS, STOW-RS inbound, study registration API, index, unmatched queue, outbox/retry, reconciliation | **in progress** — C-STORE SCP, study registration, index and unmatched queue are done; **outbox + C-STORE SCU forwarder done 2026-12-20** (retry, exponential backoff, dead-letter, `/health` + `/metrics`), proven by a two-hop loopback (gateway SCP → queue → forwarder → stub archive, 59/59 gateway tests). Still open: STOW-RS inbound (blocked by D2), the reconciliation job, and a real archive endpoint (item 7) |
 | 3 | QIDO/WADO through RIG, viewer tokens, SPA study list, legacy coexistence | not started |
 | 4 | MLLP listener/sender, ADT^A08/A40, ORU^R01, message log, dead letter, operator screen | not started |
 | 5 | ORM^O01 both ways, accession correlation, MWL C-FIND SCP, legacy blob re-push | not started |

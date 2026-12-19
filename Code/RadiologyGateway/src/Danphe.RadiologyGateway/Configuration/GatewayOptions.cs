@@ -30,6 +30,9 @@ public sealed class GatewayOptions
     /// <summary>Inbound DICOM listener (C-STORE SCP). Disabled by default.</summary>
     public DicomScpOptions Dicom { get; set; } = new();
 
+    /// <summary>Outbound archive forwarding (C-STORE SCU). Disabled by default.</summary>
+    public DicomForwardOptions Pacs { get; set; } = new();
+
     /// <summary>
     /// Returns human-readable configuration problems. An empty list means the gateway can start
     /// and authenticate; anything else is reported on <c>/health</c> and logged at startup.
@@ -103,6 +106,9 @@ public sealed class GatewayOptions
 
         // Only validated when the listener is enabled: a disabled listener cannot be misconfigured.
         problems.AddRange(Dicom.Validate());
+
+        // Likewise for forwarding: a disabled archive destination cannot be wrong.
+        problems.AddRange(Pacs.Validate());
 
         return problems;
     }

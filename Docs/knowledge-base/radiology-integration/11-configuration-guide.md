@@ -48,6 +48,23 @@ the integration adds new keys rather than editing existing ones.
 | Endpoints, AE titles, TLS choice | `RAD_INT_Endpoint` rows | Data, not config: changeable without a deploy, auditable |
 | Certificate thumbprints | RIG `appsettings.json` | Reference only — the certificate stays in `LocalMachine\My` |
 | Backoff, queue-age alert thresholds, retention days | RIG `appsettings.json` | Documented in the runbook |
+| `Gateway:Pacs` — outbound archive destination | RIG `appsettings.json` | `Host`, `Port`, `CallingAeTitle` (`DANPHE_RIG`), `CalledAeTitle`, `UseTls`, `PollSeconds`, `MaxAttempts`, `BaseRetrySeconds`, `MaxRetrySeconds`, `AssociationTimeoutMs`. **`Enabled` defaults to false and `CalledAeTitle` ships as `PACS_PLACEHOLDER` on purpose**: `Validate()` refuses to start the forwarder while the placeholder is present, because a gateway that forwards to a non-existent AE title acknowledges studies locally and archives nothing. Only DIMSE C-STORE outbound is implemented — STOW-RS waits on D2 |
+
+### 3.1 Outbound queue behaviour (Phase 2)
+
+One sidecar per staged instance, `<instance>.dcm.forward.pending.json`, written by `DicomInbox.SaveAsync`
+**before** the C-STORE response is Success. Consequences worth knowing operationally:
+
+- A crash between staging and delivery leaves a queued item, not an orphan; the queue is a directory
+  scan, so it survives restarts and is backed up with the pixels.
+- Failure backs off exponentially from `BaseRetrySeconds` to `MaxRetrySeconds`. At `MaxAttempts` the
+  instance is dead-lettered: the `.dcm` stays, the sidecar becomes `.forward.dead.json`, and
+  `/metrics` exposes `danphe_rig_pacs_dead_letter`. Recovery is a re-queue, not a restore.
+- A non-Success C-STORE status is treated as a failure. Warning is **not** delivery.
+- Retries stop at the first failure in a pass: if the archive is down, every item would fail
+  identically and a per-item retry storm turns an outage into a log flood.
+- One file per instance is chatty by design at Phase 2 volumes; if the queue ever exceeds a few
+  thousand items, that is the signal to move it to a table, not to tune the poll interval.
 
 ## 4. Network and ports
 

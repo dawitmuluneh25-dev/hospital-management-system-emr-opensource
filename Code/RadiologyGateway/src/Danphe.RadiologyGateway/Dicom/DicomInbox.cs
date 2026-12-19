@@ -84,23 +84,41 @@ public sealed class DicomInbox
     };
 
     private readonly string _root;
+    private readonly DicomForwardQueue? _forwardQueue;
 
     /// <summary>Creates the inbox under the configured storage directory.</summary>
-    public DicomInbox(IOptions<GatewayOptions> options)
+    /// <param name="options">Gateway configuration.</param>
+    /// <param name="forwardQueue">
+    /// Outbound queue, when forwarding is configured. Null means "stage only", which is what a lab or
+    /// a test run wants and what the shipped configuration does.
+    /// </param>
+    public DicomInbox(IOptions<GatewayOptions> options, DicomForwardQueue? forwardQueue = null)
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        string configured = options.Value.Dicom.StorageDirectory;
+        _forwardQueue = forwardQueue;
 
-        // A relative path must not resolve against the working directory: a Windows Service and a
-        // console launch have different working directories, and the failure mode is patient data
-        // written somewhere nobody chose. Anchor relative paths to the application directory.
-        _root = Path.GetFullPath(
+        _root = ResolveRoot(options.Value.Dicom.StorageDirectory);
+        Directory.CreateDirectory(_root);
+    }
+
+    /// <summary>
+    /// Resolves the staging directory the same way for the inbox and the outbound queue, so the two
+    /// can never disagree about where a study lives.
+    /// </summary>
+    /// <remarks>
+    /// A relative path must not resolve against the working directory: a Windows Service and a console
+    /// launch have different working directories, and the failure mode is patient data written
+    /// somewhere nobody chose. Relative paths are anchored to the application directory.
+    /// </remarks>
+    public static string ResolveRoot(string configured)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(configured);
+
+        return Path.GetFullPath(
             Path.IsPathRooted(configured)
                 ? configured
                 : Path.Combine(AppContext.BaseDirectory, configured));
-
-        Directory.CreateDirectory(_root);
     }
 
     /// <summary>Root directory of the staging area.</summary>
@@ -124,6 +142,11 @@ public sealed class DicomInbox
         string markerPath = instancePath + ".pending.json";
         string payload = JsonSerializer.Serialize(mapped.Registration, JsonOptions);
         await File.WriteAllTextAsync(markerPath, payload, cancellationToken).ConfigureAwait(false);
+
+        // The intent to archive is recorded here, before the modality is told Success. If this throws,
+        // the caller answers ProcessingFailure and the modality retries — which is the correct outcome,
+        // because an instance the archive will never see is not successfully received.
+        _forwardQueue?.Enqueue(instancePath);
 
         return instancePath;
     }
