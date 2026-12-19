@@ -43,3 +43,8 @@ appsettings.*.local.json
 # directory - the site root under IIS. Until a sink is configured (see
 # Docs/knowledge-base/radiology-integration/00-handoff.md), keep that output out of history.
 /[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9]*.json
+
+# Runtime DICOM staging created by the gateway when Gateway:Dicom:Enabled is true.
+# It holds patient imaging data and must never be committed.
+/dicom-inbox/
+

@@ -8,9 +8,14 @@
     DICOM/HL7 libraries used from phase 2 onwards do not support net461.
 
     Phase 1 scope: service token acquisition, the EMR integration client, /health and /metrics,
-    and a heartbeat that proves authentication and index reachability. The DICOM SCP and the MLLP
-    listener are phase 2 and phase 4 and are intentionally absent — an empty project would imply
-    progress that does not exist.
+    and a heartbeat that proves authentication and index reachability.
+
+    Phase 2 (inbound only, added 2026-12-19): the DIMSE C-STORE SCP, a durable staging inbox and a
+    registration retry loop. This is the part of phase 2 that no vendor conformance statement can
+    change — every PACS profile accepts C-STORE. Outbound forwarding, C-FIND/MWL and DICOMweb wait
+    for the PACS conformance statement (decision D2). The MLLP listener is phase 4 and absent.
+
+    The listener is off unless Gateway:Dicom:Enabled is true.
   -->
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
@@ -25,11 +30,19 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.0" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="7.1.2" />
+    <!-- DIMSE/DICOM parsing. Chosen for message-level control (association, presentation contexts,
+         transfer syntaxes) that a REST wrapper cannot express. -->
+    <PackageReference Include="fo-dicom" Version="5.1.2" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- Wire contracts shared with the EMR (decision DT-8). -->
     <ProjectReference Include="..\..\..\Components\DanpheEMR.Contracts\DanpheEMR.Contracts.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The SCP and the hosted services stay internal; the loopback test drives them over TCP. -->
+    <InternalsVisibleTo Include="Danphe.RadiologyGateway.Tests" />
   </ItemGroup>
 
   <ItemGroup>

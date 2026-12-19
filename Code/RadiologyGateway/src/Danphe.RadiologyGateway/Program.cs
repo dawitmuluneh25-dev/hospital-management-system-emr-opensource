@@ -1,8 +1,11 @@
 using System.Text;
 using Danphe.RadiologyGateway.Configuration;
+using Danphe.RadiologyGateway.Dicom;
 using Danphe.RadiologyGateway.Emr;
 using Danphe.RadiologyGateway.Hosting;
 using Danphe.RadiologyGateway.Security;
+using FellowOakDicom;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 // Radiology Integration Gateway (RIG) — phase 1 host.
@@ -40,7 +43,30 @@ builder.Services.AddHttpClient<EmrIntegrationClient>((serviceProvider, client) =
 
 builder.Services.AddHostedService<EmrHeartbeatService>();
 
+// Inbound DIMSE. The inbox and its counters are singletons because the SCP, the retry loop, the
+// registration loop and /health must all observe the same state.
+builder.Services.AddSingleton<DicomScpState>();
+builder.Services.TryAddSingleton<DicomInbox>();
+builder.Services.AddHostedService<DicomScpHost>();
+builder.Services.AddHostedService<InboxRegistrationService>();
+
 WebApplication app = builder.Build();
+
+if (app.Services.GetRequiredService<IOptions<GatewayOptions>>().Value.Dicom.Enabled)
+{
+    // fo-dicom resolves the SCP's constructor from its own global container, so the app's
+    // singletons are registered into it by instance — that is what keeps the counters shared
+    // between the listener, the retry loop and /health.
+    new DicomSetupBuilder()
+        .RegisterServices(services => services
+            .AddFellowOakDicom()
+            .AddLogging()
+            .AddSingleton(app.Services.GetRequiredService<DicomInbox>())
+            .AddSingleton(app.Services.GetRequiredService<DicomScpState>())
+            .AddSingleton(app.Services.GetRequiredService<IOptions<GatewayOptions>>()))
+        .SkipValidation()
+        .Build();
+}
 
 GatewayOptions options = app.Services.GetRequiredService<IOptions<GatewayOptions>>().Value;
 IReadOnlyList<string> problems = options.Validate();
@@ -60,7 +86,7 @@ else
         options.ServiceName, options.Emr.BaseUrl);
 }
 
-app.MapGet("/health", (GatewayHealthState state, IOptions<GatewayOptions> gateway, TimeProvider clock) =>
+app.MapGet("/health", (GatewayHealthState state, DicomScpState dicom, IOptions<GatewayOptions> gateway, TimeProvider clock) =>
 {
     IReadOnlyList<string> configProblems = gateway.Value.Validate();
     var lastHealth = state.LastHealth;
@@ -91,6 +117,19 @@ app.MapGet("/health", (GatewayHealthState state, IOptions<GatewayOptions> gatewa
         nowUtc = clock.GetUtcNow(),
         uptimeSeconds = (long)(clock.GetUtcNow() - state.StartedUtc).TotalSeconds,
         configProblems,
+        dicom = new
+        {
+            enabled = gateway.Value.Dicom.Enabled,
+            listening = dicom.Listening,
+            aeTitle = dicom.AeTitle,
+            port = dicom.Port,
+            instancesReceived = dicom.InstancesReceived,
+            instancesRejected = dicom.InstancesRejected,
+            registrationsSucceeded = dicom.RegistrationsSucceeded,
+            registrationFailures = dicom.RegistrationFailures,
+            lastInstanceUtc = dicom.LastInstanceUtc,
+            lastError = dicom.LastError
+        },
         emr = new
         {
             baseUrl = gateway.Value.Emr.BaseUrl,
@@ -112,7 +151,7 @@ app.MapGet("/health", (GatewayHealthState state, IOptions<GatewayOptions> gatewa
     });
 });
 
-app.MapGet("/metrics", (GatewayHealthState state, ServiceTokenProvider tokens, IOptions<GatewayOptions> gateway, TimeProvider clock) =>
+app.MapGet("/metrics", (GatewayHealthState state, DicomScpState dicomState, ServiceTokenProvider tokens, IOptions<GatewayOptions> gateway, TimeProvider clock) =>
 {
     var lastHealth = state.LastHealth;
     var builder = new StringBuilder();
@@ -135,6 +174,11 @@ app.MapGet("/metrics", (GatewayHealthState state, ServiceTokenProvider tokens, I
     Append("danphe_rig_emr_unmatched_count", lastHealth?.UnmatchedCount ?? 0, "Open rows in RAD_INT_UnmatchedStudy.");
     Append("danphe_rig_emr_outbox_pending_count", lastHealth?.OutboxPendingCount ?? 0, "Rows in RAD_INT_Outbox not yet sent.");
     Append("danphe_rig_emr_dead_letter_count", lastHealth?.DeadLetterCount ?? 0, "Rows in RAD_INT_DeadLetter.");
+    Append("danphe_rig_dicom_listening", dicomState.Listening ? 1 : 0, "1 when the C-STORE SCP is bound.");
+    Append("danphe_rig_dicom_instances_received_total", dicomState.InstancesReceived, "Instances staged by the C-STORE SCP.");
+    Append("danphe_rig_dicom_instances_rejected_total", dicomState.InstancesRejected, "Instances refused by the C-STORE SCP.");
+    Append("danphe_rig_dicom_registrations_succeeded_total", dicomState.RegistrationsSucceeded, "Studies registered in the EMR index.");
+    Append("danphe_rig_dicom_registration_failures_total", dicomState.RegistrationFailures, "Registration attempts that failed and remain pending.");
 
     return Results.Text(builder.ToString(), "text/plain; version=0.0.4");
 });

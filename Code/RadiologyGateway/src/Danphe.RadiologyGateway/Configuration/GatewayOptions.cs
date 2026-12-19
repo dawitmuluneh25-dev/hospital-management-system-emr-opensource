@@ -27,6 +27,9 @@ public sealed class GatewayOptions
     /// <summary>Admin listener (health/metrics) settings.</summary>
     public AdminOptions Admin { get; set; } = new();
 
+    /// <summary>Inbound DICOM listener (C-STORE SCP). Disabled by default.</summary>
+    public DicomScpOptions Dicom { get; set; } = new();
+
     /// <summary>
     /// Returns human-readable configuration problems. An empty list means the gateway can start
     /// and authenticate; anything else is reported on <c>/health</c> and logged at startup.
@@ -97,6 +100,9 @@ public sealed class GatewayOptions
             problems.Add(FormattableString.Invariant(
                 $"Gateway:Emr:RequestTimeoutSeconds must be between 5 and 300 (found {Emr.RequestTimeoutSeconds})."));
         }
+
+        // Only validated when the listener is enabled: a disabled listener cannot be misconfigured.
+        problems.AddRange(Dicom.Validate());
 
         return problems;
     }

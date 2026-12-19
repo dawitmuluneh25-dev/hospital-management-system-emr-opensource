@@ -366,9 +366,49 @@ important is DT-13: service tokens were rejected as anonymous because `System.Id
 5.1.4 remaps `sub`. It was caught only by driving the real HTTP surface — the direct-service smoke test
 cannot see a filter bug.
 
+### 8.2 Inbound DIMSE listener (2026-12-19)
+
+The part of Phase 2 that no conformance statement can change — every PACS profile accepts C-STORE —
+is built and verified. Off by default (`Gateway:Dicom:Enabled`), because opening a DICOM port is an
+operational decision, not a code default.
+
+| Piece | File | What it does |
+|---|---|---|
+| C-STORE SCP | `Dicom/CStoreScp.cs` | Accepts associations, answers C-ECHO, stores instances, rejects an unlisted calling AE with `CallingAENotRecognized` |
+| Mapping | `Dicom/StudyDatasetMapper.cs` | Dataset → `StudyRegistrationDto`; no study UID ⇒ rejected, never invented; accession passed through verbatim |
+| Inbox | `Dicom/DicomInbox.cs` | Writes `{study}/{series}/{sop}.dcm` plus a `.pending.json` sidecar, so a crash leaves a retryable marker, not an orphan |
+| Listener lifetime | `Dicom/DicomScpHost.cs` | Binds on start, reports why it did not bind, disposes on shutdown |
+| Registration retry | `Dicom/InboxRegistrationService.cs` | Registers pending sidecars; stops the pass on the first failure instead of hammering a dead EMR |
+| Observability | `Program.cs` | `/health` `dicom` block and five `danphe_rig_dicom_*` gauges |
+
+Verified: **48/48 xUnit tests** (39 before; +6 mapping, +3 loopback). The loopback test is a real TCP
+association from a fo-dicom SCU into our own SCP — it asserts the file lands on disk, the sidecar
+queues the registration, an unlisted AE is rejected, and C-ECHO stores nothing. It runs with no PACS,
+which is why it did not wait for D2.
+
+### 8.3 Conformance evidence now in the repository
+
+Two knowledge bases landed at the repository root: `orthanc-dicom-conformance-kb/` (Orthanc 1.13.1)
+and `dcm4chee-arc-kb/` (dcm4chee DICOM Archive 5, document version 5.36). Facts that change design:
+
+| Product | Storage C-STORE | Q/R | MWL | DICOMweb | Note |
+|---|---|---|---|---|---|
+| Orthanc 1.13.1 | SCP **and** SCU | C-FIND/C-MOVE/C-GET both roles | SCP only | via plugin | Accepts implicit/explicit LE, deflated, big-endian, JPEG family, JPEG 2000, RLE |
+| dcm4chee Arc 5 | Storage AE **SCP only** | Q/R AE **SCU only** | SCP | native QIDO/STOW/WADO | Storage Commitment SCP; MPPS both; UPS SCP |
+
+Consequences: (a) our SCP accepting exactly the transfer syntaxes a modality proposes is correct for
+both products; (b) pushing a study *to* either archive works with us as SCU, but any design that
+expects the **archive** to act as a C-STORE SCU — a legacy re-push, or "PACS pulls from PACS" — cannot
+assume dcm4chee will, whereas Orthanc can; (c) `dcm4chee-arc-kb` itself flags an internal conflict
+between its overview and its Q/R tables, so its Q/R roles must be confirmed against the product
+before Phase 3 depends on them.
+
+These are **test-PACS** profiles. D2 — the hospital's production PACS — is still open, and the
+outbound half of Phase 2 still waits on it.
+
 Done and reviewable: the assessment, the plan, two published skills, the topology decision, the
-`.gitignore` correction, this knowledge pack, and Phase 1 as listed above. Phases 2–6 remain
-specification, not work completed.
+`.gitignore` correction, this knowledge pack, Phase 1 as listed above, and the inbound DIMSE path in
+§8.2. Outbound forwarding, C-FIND/MWL and DICOMweb remain specification, not work completed.
 
 ---
 

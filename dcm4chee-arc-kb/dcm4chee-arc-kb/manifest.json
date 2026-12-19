@@ -1,0 +1,253 @@
+{
+  "name": "dcm4chee-arc-kb",
+  "compiled": "2026-12-19",
+  "upstream": "https://dcm4chee-arc-cs.readthedocs.io/en/latest/",
+  "upstream_version": "5.36",
+  "upstream_date": "Nov 06, 2026",
+  "entrypoint": "README.md",
+  "coverage_note": "Config parameter pages (4.4.2.*) and audit message pages (7.1.5.1.1.*) not ingested; see README and 07-network-and-config.md.",
+  "files": [
+    {
+      "file": "00-overview.md",
+      "id": "overview",
+      "title": "Product overview, components and service summary",
+      "section": "Chapters 1-3",
+      "source": "https://dcm4chee-arc-cs.readthedocs.io/en/latest/overview.html",
+      "tags": [
+        "overview",
+        "dcm4che",
+        "wildfly",
+        "ldap",
+        "ihe",
+        "scu",
+        "scp",
+        "services",
+        "revision-history"
+      ],
+      "use_when": "Need a one-screen picture of what the archive is, what it deploys on, and which services it provides vs consumes.",
+      "bytes": 4307
+    },
+    {
+      "file": "01-architecture-and-ae-model.md",
+      "id": "ae-model",
+      "title": "Implementation model - AEs and their functional behaviour",
+      "section": "4.1",
+      "source": "https://dcm4chee-arc-cs.readthedocs.io/en/latest/networking/model/dataflow.html",
+      "tags": [
+        "ae",
+        "storage",
+        "query-retrieve",
+        "workflow",
+        "retention",
+        "rejection-note",
+        "iocm",
+        "access-control-id",
+        "coercion",
+        "fallback-archive",
+        "cache-archive"
+      ],
+      "use_when": "Need to know what each Application Entity does and how storage, retention, rejection, export and forwarding behave.",
+      "bytes": 6474
+    },
+    {
+      "file": "02-sop-classes-and-transfer-syntaxes.md",
+      "id": "sop-ts",
+      "title": "SOP Classes and Transfer Syntaxes",
+      "section": "4.2.1.1, 4.2.1.4.1.2, 4.2.2.1, 4.2.2.3.1.2",
+      "source": "https://dcm4chee-arc-cs.readthedocs.io/en/latest/networking/specs/storage/storage.html",
+      "tags": [
+        "sop-class",
+        "uid",
+        "transfer-syntax",
+        "jpeg",
+        "jpeg2000",
+        "htj2k",
+        "rle",
+        "mpeg",
+        "hevc",
+        "compression",
+        "storage"
+      ],
+      "use_when": "Looking up a SOP Class or Transfer Syntax UID, deciding what to propose/accept in association negotiation, or what compression targets exist.",
+      "bytes": 8968
+    },
+    {
+      "file": "03-storage-ae.md",
+      "id": "storage-ae",
+      "title": "Storage Application Entity specification",
+      "section": "4.2.1",
+      "source": "https://dcm4chee-arc-cs.readthedocs.io/en/latest/networking/specs/storage/storage.html",
+      "tags": [
+        "c-store",
+        "storage-commitment",
+        "n-action",
+        "n-event-report",
+        "overwrite-policy",
+        "attribute-update-policy",
+        "status-codes",
+        "rejection-note",
+        "verification"
+      ],
+      "use_when": "Sending objects to the archive, interpreting C-STORE/STOW failures, requesting storage commitment, or tuning duplicate/attribute-update behaviour.",
+      "bytes": 7618
+    },
+    {
+      "file": "04-query-retrieve-ae.md",
+      "id": "qr-ae",
+      "title": "Query/Retrieve Application Entity specification",
+      "section": "4.2.2",
+      "source": "https://dcm4chee-arc-cs.readthedocs.io/en/latest/networking/specs/query-retrieve/query-retrieve.html",
+      "tags": [
+        "c-find",
+        "c-move",
+        "c-get",
+        "mwl",
+        "uwl",
+        "query",
+        "retrieve",
+        "extended-negotiation",
+        "relational",
+        "fuzzy",
+        "export",
+        "c-store-scu",
+        "matching"
+      ],
+      "use_when": "Writing C-FIND/C-MOVE/C-GET clients, checking which keys can be matched or returned, or understanding export (C-STORE SCU) failure handling.",
+      "bytes": 8470
+    },
+    {
+      "file": "05-workflow-ae.md",
+      "id": "workflow-ae",
+      "title": "Workflow Application Entity specification",
+      "section": "4.2.3",
+      "source": "https://dcm4chee-arc-cs.readthedocs.io/en/latest/networking/specs/workflow/workflow.html",
+      "tags": [
+        "mpps",
+        "mwl",
+        "ups",
+        "ian",
+        "instance-availability-notification",
+        "workflow",
+        "forwarding"
+      ],
+      "use_when": "Forwarding MPPS, sending IAN, or checking which worklist/UPS SOP Classes the archive serves.",
+      "bytes": 2291
+    },
+    {
+      "file": "06-web-services.md",
+      "id": "web-services",
+      "title": "STOW-RS, QIDO-RS, WADO-URI, WADO-RS, WADO-WS specifications",
+      "section": "4.2.4 - 4.2.8",
+      "source": "https://dcm4chee-arc-cs.readthedocs.io/en/latest/networking/specs/qido-rs/qido-rs.html",
+      "tags": [
+        "stow-rs",
+        "qido-rs",
+        "wado-uri",
+        "wado-rs",
+        "wado-ws",
+        "dicomweb",
+        "http",
+        "rest",
+        "soap",
+        "xds-i",
+        "media-types",
+        "status-codes"
+      ],
+      "use_when": "Building DICOMweb/WADO clients against the archive, choosing media types, interpreting HTTP status codes, or finding the right URL.",
+      "bytes": 8453
+    },
+    {
+      "file": "07-network-and-config.md",
+      "id": "network-config",
+      "title": "Network interfaces, AE configuration, and URL map of configuration pages",
+      "section": "4.3, 4.4",
+      "source": "https://dcm4chee-arc-cs.readthedocs.io/en/latest/networking/config.html",
+      "tags": [
+        "network",
+        "ipv6",
+        "ae-title",
+        "ldap",
+        "configuration",
+        "rules",
+        "export-rule",
+        "retention",
+        "coercion",
+        "hl7",
+        "ui-config",
+        "url-map"
+      ],
+      "use_when": "Looking for default AE titles/ports, or deciding which configuration reference page to fetch for a given feature.",
+      "bytes": 5944
+    },
+    {
+      "file": "08-security.md",
+      "id": "security",
+      "title": "Security - profiles, association-level, application-level, de-identification, audit",
+      "section": "7",
+      "source": "https://dcm4chee-arc-cs.readthedocs.io/en/latest/security.html",
+      "tags": [
+        "tls",
+        "ldap",
+        "audit",
+        "syslog",
+        "hl7",
+        "keycloak",
+        "oidc",
+        "access-control-id",
+        "deidentification",
+        "confidentiality-profile",
+        "ntp",
+        "dhcp"
+      ],
+      "use_when": "Security reviews, TLS setup questions, audit trail integration (syslog), de-identification expectations, access restrictions.",
+      "bytes": 6252
+    },
+    {
+      "file": "09-charsets-and-media.md",
+      "id": "charsets-media",
+      "title": "Character sets and media interchange",
+      "section": "5, 6",
+      "source": "https://dcm4chee-arc-cs.readthedocs.io/en/latest/charsets.html",
+      "tags": [
+        "character-set",
+        "specific-character-set",
+        "utf-8",
+        "iso-2022",
+        "gb18030",
+        "hl7",
+        "media"
+      ],
+      "use_when": "Handling non-Latin names, choosing Specific Character Set values, or HL7 MSH-18 encodings; confirming there is no media (DICOMDIR) support.",
+      "bytes": 1660
+    },
+    {
+      "file": "10-glossary.md",
+      "id": "glossary",
+      "title": "Glossary (Terms and Definitions, section 3.4)",
+      "section": "3.4",
+      "source": "https://dcm4chee-arc-cs.readthedocs.io/en/latest/introduction.html",
+      "tags": [
+        "glossary",
+        "dicom-terms"
+      ],
+      "use_when": "Defining a DICOM term used in this KB.",
+      "bytes": 2334
+    },
+    {
+      "file": "99-gotchas.md",
+      "id": "gotchas",
+      "title": "Contradictions, TODOs and traps in the source",
+      "section": "Cross-cutting",
+      "source": "https://dcm4chee-arc-cs.readthedocs.io/en/latest/ (cross-cutting, derived)",
+      "tags": [
+        "gotchas",
+        "contradictions",
+        "todo",
+        "typos",
+        "ingestion-gaps"
+      ],
+      "use_when": "Before asserting behaviour; whenever two statements seem to conflict.",
+      "bytes": 5564
+    }
+  ]
+}
