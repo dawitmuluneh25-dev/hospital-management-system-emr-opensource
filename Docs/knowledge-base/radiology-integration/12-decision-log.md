@@ -67,6 +67,42 @@ Until D2 is signed, the C-STORE SCU forwarder is built to the DIMSE floor only (
 which every candidate answer requires) and DICOMweb forwarding stays unimplemented — building it now
 would be implementing a guess and would breach §3's rule.
 
+### 2.1 What the three candidate archives actually support
+
+Three conformance statements now exist under `Docs/conformance/`, one per candidate archive. Read as a
+set, they answer two of D2's three sub-questions definitively and leave the third — which archive is
+being installed — as the only real open question.
+
+| | Sante PACS Server 4.6.4 | dcm4chee Arc 5.29.2 | Orthanc 1.13.1 |
+|---|---|---|---|
+| Document status | **No vendor DCS exists.** Santesoft publishes a statement only for its separate *Worklist Server*; this document is assembled from the product page and network guide, with every object-level table marked "not published" | Official vendor statement, restated | Official documentation, restated; 1.13.1 renamed it a "conformance summary" for this reason |
+| C-STORE SCP (inbound) | Yes | Yes | Yes |
+| C-STORE SCU (outbound) | Yes | Yes | Yes |
+| C-FIND / C-MOVE / C-GET | SCP **and** SCU | SCP and SCU | SCP and SCU |
+| MWL C-FIND SCP | Yes (fed by HL7) | Yes | Yes (via plugin) |
+| DICOMweb (STOW/QIDO/WADO) | **Not claimed** — the web portal serves studies to OHIF and Sante's own viewer, but no transaction conformance is published | **Yes, native** — STOW-RS, QIDO-RS, WADO-RS/URI/WS, UPS-RS | Via plugin, not core |
+| TLS | Yes, separate TLS port (example 11121 plain / 11123 TLS), local PEM, cipher suites not published | Yes, Basic + AES TLS profiles, TLS 1.2 preferred | Optional, `DicomTls*` options, off by default |
+| Deployment | Windows server application, on-premise | On-premise (Java) | On-premise |
+| Max associations | Unlimited inbound; outgoing configurable | In statement | In statement |
+
+**Consequences for D2's recommendation** ("DIMSE floor, DICOMweb where offered, on-premise preferred"):
+
+- The **DIMSE floor is satisfied by all three**, so the inbound listener and any C-STORE outbound path
+  are correct regardless of which archive wins. That part of Phase 2 is safe to build.
+- **On-premise is satisfied by all three**, so the cloud branch of D2 (pinning, egress estimates, WAN
+  failure mode) does not apply to any current candidate.
+- **DICOMweb is the only differentiator that changes code.** If the archive is dcm4chee, Phase 3's
+  viewer route can be a straight WADO-RS client and Phase 2 may forward by STOW-RS. If it is Sante or
+  Orthanc-core, Phase 3 needs the WADO-RS shim or the existing Cornerstone `wadouri` path, and Phase 2
+  forwards by C-STORE only.
+
+**The gap that no document closes:** which archive is the *production* one. Sante's document also cannot
+be closed by reading — it carries ten object-level gaps (SOP Classes, transfer syntaxes, query keys,
+character sets, MPPS, Storage Commitment), and the only substitutes are a written statement from
+Santesoft or a `storescu`/`findscu` sweep against an installed system. If Sante is chosen, that sweep
+becomes a Phase 2 prerequisite rather than a nice-to-have: accepting a modality we have not proven we
+can accept is how the first day of go-live fails.
+
 ## 3. How these are used
 
 - Every phase exit review references the decision IDs it depends on. A phase that implements a

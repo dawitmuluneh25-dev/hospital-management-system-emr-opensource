@@ -82,9 +82,18 @@ changes when the recommendation is rejected, **Owner** who signs.
   failure mode for the WAN link — plus a decision on whether studies are cached locally.
 - **Owner**: Radiology vendor. **Needs**: the vendor's DICOM conformance statement — no substitute.
 
-**Evidence received 2026-12-19, test PACS only.** Two conformance knowledge bases are now in the
-repository root and reviewed: `orthanc-dicom-conformance-kb/` (Orthanc 1.13.1) and `dcm4chee-arc-kb/`
-(dcm4chee DICOM Archive 5.36). They settle the *test* harness question and constrain the design:
+**Evidence received 2026-12-20: three candidate archives documented.** `Docs/conformance/` now holds a
+conformance statement for each candidate — Sante PACS Server 4.6.4, dcm4chee Arc 5.29.2 and Orthanc
+1.13.1 — and `12-decision-log.md` §2.1 compares them. The short version: DIMSE C-STORE and C-FIND are
+supported by all three, all three are on-premise, and **DICOMweb is the only differentiator** (native in
+dcm4chee, plugin-only in Orthanc, not claimed by Sante). **Sante publishes no conformance statement at
+all** — its document is assembled from the product page and network guide and carries ten explicit
+object-level gaps, so choosing Sante makes a `storescu`/`findscu` sweep against the installed system a
+Phase 2 prerequisite.
+
+The 2026-12-19 test-PACS material from `orthanc-dicom-conformance-kb/` (Orthanc 1.13.1) and
+`dcm4chee-arc-kb/` (dcm4chee Arc 5.36) still stands as the harness reference and had constrained the
+design as follows:
 
 | Product | Storage | Q/R | MWL | DICOMweb | Constraint it imposes |
 |---|---|---|---|---|---|

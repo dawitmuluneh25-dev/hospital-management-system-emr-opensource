@@ -22,10 +22,10 @@ repository file, so the copy hash equals the source hash).
 | `09-security-and-audit.md` | snapshot | `.agents/skills/danphe-radiology-interop/references/security-audit.md` | 6,818 | `B2EC9D10F2BF` |
 | `10-testing-and-operations.md` | snapshot | `.agents/skills/danphe-radiology-interop/references/testing-and-ops.md` | 6,706 | `4B1C93963E8D` |
 | `11-configuration-guide.md` | authored | — | 8,194 | — |
-| `12-decision-log.md` | authored | — | 10,702 | — |
+| `12-decision-log.md` | authored | — | 13,689 | — |
 | `13-glossary.md` | authored | — | 6,533 | — |
 | `README.md` | authored | — | 6,327 | — |
-| `MANIFEST.md` | authored | — | 5,547 | — |
+| `MANIFEST.md` | authored | — | 5,550 | — |
 
 Total: 8 snapshots, 8 authored documents. Every snapshot hash above was confirmed equal to its source
 hash at the time of creation.
