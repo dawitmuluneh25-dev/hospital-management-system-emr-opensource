@@ -3,6 +3,10 @@
 # Only use spaces to indent your .yml configuration.
 # -----
 # You can specify a custom docker image from Docker Hub as your build environment.
+#
+# KNOWN ISSUE in `default` below: `ng build --watch` never exits, so that step cannot finish on its
+# own. Left as-is because changing the existing deploy path is not part of the radiology work — but
+# someone should remove `--watch` from it.
 image: node:10.15.3
 
 pipelines:
@@ -15,4 +19,43 @@ pipelines:
           - npm install
           - ng build --watch
           - ng build --prod
-       
+
+  # Radiology Integration Gateway — the server-side gate for the PACS/RIS work
+  # (Docs/Radiology-Integration-Implementation-Plan.md §16, hand-off backlog item 8).
+  #
+  # Scope: the .NET 8 gateway solution only — build and unit tests, including the DIMSE loopback
+  # test, which needs no PACS and no database. Runs on Linux because nothing in that solution
+  # targets the .NET Framework.
+  #
+  # NOT covered here, on purpose:
+  #   * the net461 EMR solution — needs the .NET Framework reference assemblies and a Windows
+  #     runner. See the `radiology-emr-build` block at the bottom for what it would take.
+  #   * the net461 smoke and legacy-contract harnesses — same reason; they run on the developer
+  #     machine or a Windows agent, not here.
+  # Commands below are the ones verified locally on 2026-12-19 (48/48 tests passing).
+  radiology-gateway:
+    - step:
+        name: Gateway build and tests
+        image: mcr.microsoft.com/dotnet/sdk:8.0
+        caches:
+          - dotnetcore
+        script:
+          - dotnet --info
+          - dotnet restore Code/RadiologyGateway/DanpheRadiologyGateway.sln
+          - dotnet build Code/RadiologyGateway/DanpheRadiologyGateway.sln -c Release --no-restore
+          - dotnet test Code/RadiologyGateway/DanpheRadiologyGateway.sln -c Release --no-build
+
+# To gate the EMR server build as well, add a pipeline that targets a self-hosted Windows runner
+# with the .NET Framework 4.6.1 targeting pack installed, and pin it to that runner's label:
+#
+#   radiology-emr-build:
+#     - step:
+#         name: EMR net461 build, smoke and contract tests
+#         runs-on: windows          # label of a self-hosted Windows runner, not Bitbucket Cloud
+#         script:
+#           - dotnet build Code/Solutions/DanpheEMR.sln -v m "/p:TargetFrameworkRootPath=C:\reference-assemblies\net461\build\"
+#           - Code/Utilities/RadiologyIntegrationSmokeTest/bin/Debug/net461/RadiologyIntegrationSmokeTest.exe
+#           - Code/Utilities/LegacyDicomContractTest/bin/Debug/net461/LegacyDicomContractTest.exe .
+#
+# It is not enabled because this repository has no Windows runner registered, and an unreachable
+# pipeline is worse than an honest comment.

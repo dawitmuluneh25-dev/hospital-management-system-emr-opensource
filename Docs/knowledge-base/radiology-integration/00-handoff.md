@@ -458,7 +458,7 @@ k6 for HTTP load. No Docker on this machine — plan a native install or add Doc
 | 5 | ~~Freeze `RAD_INT_*` DDL v1 and the 13 endpoint shapes as DTOs in `DanpheEMR.Contracts`~~ | **partly done** — DDL v1 and the Phase 1 DTOs are frozen and verified; the Phase 2–6 endpoint shapes are still illustrative |
 | 6 | ~~Name and place the `CORE_CFG_Parameters` `Radiology` flags~~ | **done** — five flags seeded by `RAD_INT_003`, each defaulting to `'0'`, asserted by the smoke and HTTP harnesses |
 | 7 | Stand up the test PACS and MLLP simulator | A synthetic study moves modality → RIG placeholder → PACS in a spike |
-| 8 | Add the server build + RIG publish + test stage to CI | Pipeline fails when the server build fails |
+| 8 | ~~Add the server build + RIG publish + test stage to CI~~ | **gateway stage added**, commands verified locally (Release build 0 errors, 48/48 tests); the net461 build and both harnesses need a self-hosted Windows runner that does not exist here, so that half is documented in `bitbucket-pipelines.yml` but not enabled |
 | 9 | ~~Configure the audit sink for `RadiologyIntegrationDbContext`~~ | **location done** — explicit application-owned folder, verified; **retention still open** (one file per event, no rotation) (§15.10) |
 
 Then Phase 1, exactly as scoped in plan §16.
