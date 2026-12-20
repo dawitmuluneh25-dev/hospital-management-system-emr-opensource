@@ -246,9 +246,8 @@ Not automated, needs a human, one sitting, before Phase 2:
 
 ## 7. Phase 0 exit checklist
 
-- [x] D1, D3–D8 signed in `12-decision-log.md` with date and approver (all followed their
-      recommendations; no phase is stopped) — **D2 still open**, blocked on the vendor conformance
-      statement
+- [x] D1–D8 signed in `12-decision-log.md` with date and approver (all followed their
+      recommendations; no phase is stopped)
 - [x] D2 signed 2026-12-20: dcm4chee Arc 5.29.2, DICOMweb + DIMSE, on-premise
 - [x] Conformance statements received for all three candidates; dcm4chee selected (`Docs/conformance/`)
 - [ ] AE-title / IP matrix (§4) complete, every row owned

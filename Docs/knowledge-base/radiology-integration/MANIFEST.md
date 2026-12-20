@@ -10,7 +10,7 @@ repository file, so the copy hash equals the source hash).
 
 | File | Type | Source in repository | Bytes | SHA-256 (first 12) |
 |---|---|---|---|---|
-| `00-handoff.md` | authored | — | 49,933 | — |
+| `00-handoff.md` | authored | — | 50,468 | — |
 | `01-project-requirements.md` | authored | — | 5,860 | — |
 | `02-implementation-plan.md` | snapshot | `Docs/Radiology-Integration-Implementation-Plan.md` | 55,453 | `BBBEDCB67B83` |
 | `03-repository-and-stack-context.md` | authored | — | 9,486 | — |
@@ -22,7 +22,7 @@ repository file, so the copy hash equals the source hash).
 | `09-security-and-audit.md` | snapshot | `.agents/skills/danphe-radiology-interop/references/security-audit.md` | 6,818 | `B2EC9D10F2BF` |
 | `10-testing-and-operations.md` | snapshot | `.agents/skills/danphe-radiology-interop/references/testing-and-ops.md` | 6,706 | `4B1C93963E8D` |
 | `11-configuration-guide.md` | authored | — | 18,635 | — |
-| `12-decision-log.md` | authored | — | 16,193 | — |
+| `12-decision-log.md` | authored | — | 16,390 | — |
 | `13-glossary.md` | authored | — | 6,533 | — |
 | `README.md` | authored | — | 6,327 | — |
 | `MANIFEST.md` | authored | — | 5,551 | — |

@@ -9,9 +9,11 @@ with the authority named acts — not when implementation makes it convenient.
 ### 1.1 Phase 0 sign-off
 
 Signed at the Phase 0 decision meeting. These are organisational decisions, not design opinions: each
-one is a fact about the hospital that no amount of code could establish. Seven were signed on
-2026-12-20; **D2 was not signed and remains open** (§2) because it cannot be answered without the PACS
-vendor's conformance statement.
+one is a fact about the hospital that no amount of code could establish. **All eight were signed on
+2026-12-20**, D2 last: it needed the PACS vendor's conformance statement, and the three statements in
+`Docs/conformance/` settled the transport question (dcm4chee Arc 5.29.2, DICOMweb and DIMSE,
+on-premise). What D2 did not settle — the installed host, port, AE title and TLS profile — is a
+deployment fact, listed in §2.
 
 | ID | Decision | Result | Date | Approver | Bearing on the build |
 |---|---|---|---|---|---|

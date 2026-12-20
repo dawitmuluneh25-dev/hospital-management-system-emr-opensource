@@ -403,8 +403,11 @@ assume dcm4chee will, whereas Orthanc can; (c) `dcm4chee-arc-kb` itself flags an
 between its overview and its Q/R tables, so its Q/R roles must be confirmed against the product
 before Phase 3 depends on them.
 
-These are **test-PACS** profiles. D2 — the hospital's production PACS — is still open, and the
-outbound half of Phase 2 still waits on it.
+These are **test-PACS** profiles. D2 is **signed** (dcm4chee Arc 5.29.2, DICOMweb and DIMSE,
+on-premise), so the outbound design no longer waits on a decision — the outbound half of Phase 2 is
+built and now proven against third-party software (§8.4). What remains is the installed endpoint:
+`Docs/conformance/` describes the product generically, and the site's host, port, AE title, DICOMweb
+base URL and TLS profile are deployment facts nobody has supplied yet.
 
 Done and reviewable: the assessment, the plan, two published skills, the topology decision, the
 `.gitignore` correction, this knowledge pack, Phase 1 as listed above, the inbound DIMSE path in
@@ -489,7 +492,7 @@ k6 for HTTP load. No Docker on this machine — plan a native install or add Doc
 | 5 | ~~Freeze `RAD_INT_*` DDL v1 and the 13 endpoint shapes as DTOs in `DanpheEMR.Contracts`~~ | **partly done** — DDL v1 and the Phase 1 DTOs are frozen and verified; the Phase 2–6 endpoint shapes are still illustrative |
 | 6 | ~~Name and place the `CORE_CFG_Parameters` `Radiology` flags~~ | **done** — five flags seeded by `RAD_INT_003`, each defaulting to `'0'`, asserted by the smoke and HTTP harnesses |
 | 7 | Stand up the test PACS and MLLP simulator | **archive half done** — the `dcm4che` 5.35.2 toolkit provides a real C-STORE/C-FIND archive (`dcmqrscp`), a real SCU (`storescu`/`findscu`) and a real STOW-RS peer (`stowrsd`); the first end-to-end and outage-recovery runs are in §8.4. Still missing: an MLLP simulator, and the production dcm4chee endpoint |
-| 8 | ~~Add the server build + RIG publish + test stage to CI~~ | **gateway stage is live-capable**: `.github/workflows/radiology-gateway.yml` runs restore → Release build → Release tests on `ubuntu-latest`, triggered on changes to the gateway or contracts. The stale `radiology-gateway` pipeline was removed from `bitbucket-pipelines.yml` (this repository is on GitHub, so it never ran; two definitions drift). Still open: the net461 build and both harnesses need a self-hosted Windows runner with the 4.6.1 targeting pack — documented as a disabled job, not invented. The workflow has parsed as valid YAML but has not yet executed on GitHub |
+| 8 | ~~Add the server build + RIG publish + test stage to CI~~ | **gateway stage is live-capable**: `.github/workflows/radiology-gateway.yml` runs restore → Release build → Release tests on `ubuntu-latest`, triggered on changes to the gateway or contracts. The stale `radiology-gateway` pipeline was removed from `bitbucket-pipelines.yml` (this repository is on GitHub, so it never ran; two definitions drift). Still open: the net461 build and both harnesses need a self-hosted Windows runner with the 4.6.1 targeting pack — documented as a disabled job, not invented. **Executed on GitHub, twice, both `success`** — run 1 (`5e5792f7`, 38 s) and run 2 (`b80bc5a6`, 40 s, which also compiled the live STOW-RS check). The path filter now includes `Code/Utilities/StowRsLiveCheck/**`, so a change to that project alone can no longer slip past the gate |
 | 9 | ~~Configure the audit sink for `RadiologyIntegrationDbContext`~~ | **location done** — explicit application-owned folder, verified; **retention still open** (one file per event, no rotation) (§15.10) |
 
 Then Phase 1, exactly as scoped in plan §16.
