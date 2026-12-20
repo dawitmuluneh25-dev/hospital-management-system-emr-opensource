@@ -96,6 +96,8 @@ being installed — as the only real open question.
   Orthanc-core, Phase 3 needs the WADO-RS shim or the existing Cornerstone `wadouri` path, and Phase 2
   forwards by C-STORE only.
 
+**The sweep that closes the Sante gap now exists.** `--probe-pacs` (configuration guide §3.4) asks an installed archive which SOP classes and transfer syntaxes it accepts, by association negotiation only — no objects are written. If Sante is chosen, run it against the installed system and attach the JSON report here; that converts "the vendor publishes nothing" into evidence, which is the only substitute §2.1 accepts.
+
 **The gap that no document closes:** which archive is the *production* one. Sante's document also cannot
 be closed by reading — it carries ten object-level gaps (SOP Classes, transfer syntaxes, query keys,
 character sets, MPPS, Storage Commitment), and the only substitutes are a written statement from

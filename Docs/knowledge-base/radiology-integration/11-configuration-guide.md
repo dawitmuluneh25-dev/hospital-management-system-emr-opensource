@@ -178,3 +178,29 @@ minutes later. Three guards, all verified against a running host:
   an archive that may still be broken.
 - **Paths outside the staging root are refused**, and so is a dead letter whose `.dcm` is gone —
   re-queuing that would only fail again and hide that the study is not locally recoverable.
+### 3.4 Capability sweep (`--probe-pacs`)
+
+```
+Danphe.RadiologyGateway.exe --probe-pacs
+```
+
+Asks the archive which SOP classes and transfer syntaxes it accepts, prints a matrix, writes a JSON
+report under `Logs/pacs-probe/`, and exits with the failure count (0 = the archive accepted the floor:
+Verification plus Implicit VR Little Endian for every modality SOP class in the matrix).
+
+**It transmits no objects.** Every check is an association negotiation: the request proposes a
+presentation context, the accept PDU says accepted / abstract-syntax-unsupported /
+transfer-syntax-unsupported, and the probe releases. That is deliberate — a C-STORE would answer the
+same question by writing test images into a clinical archive, and the archive that most needs probing
+(Sante, which publishes no conformance statement) is also the one nobody wants polluted.
+
+The UL PDUs are written by hand because fo-dicom's client can only build presentation contexts from
+requests it intends to send. Two bugs came out of building it, both worth remembering:
+
+- **Item lengths are big-endian** in DICOM UL (the dataset that follows is little-endian). Written
+  little-endian, a 21-byte UID reads as 5376 and the peer drops the association without answering.
+- **Verification SOP Class is `1.2.840.10008.1.1`**, not `1.2.840.10008.1.2.1` (that is Explicit VR
+  Little Endian). The first sweep reported our own listener as unable to C-ECHO because of it.
+
+Results are matched to proposals by presentation context ID, never by position: a peer may answer in
+any order, and positional matching silently attributes one SOP class's verdict to another.

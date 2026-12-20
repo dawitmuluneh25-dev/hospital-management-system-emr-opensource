@@ -20,6 +20,14 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 // no-op in a console session, which is how it is run during development and in tests.
 builder.Host.UseWindowsService(serviceOptions => serviceOptions.ServiceName = "DanpheRadiologyGateway");
 
+// Capability sweep mode (`--probe-pacs`): asks the archive what it accepts and exits. This runs
+// before any host is built, so an operator can put it on a maintenance window without starting a
+// listener, opening a port or touching the queue.
+if (args.Any(arg => string.Equals(arg, "--probe-pacs", StringComparison.OrdinalIgnoreCase)))
+{
+    return await PacsProbeRunner.RunAsync(builder.Configuration, Console.Out, CancellationToken.None);
+}
+
 // Bind to the admin listener before Build so the URL comes from configuration, not a command line.
 string adminUrl = builder.Configuration[$"{GatewayOptions.SectionName}:Admin:Url"] ?? "http://127.0.0.1:8081";
 builder.WebHost.UseUrls(adminUrl);
@@ -328,6 +336,9 @@ app.MapPost("/admin/outbox/requeue", (RequeueRequest? request, DicomForwardQueue
 app.Logger.LogInformation("Radiology gateway admin listener on {AdminUrl} (/health, /metrics, /admin/outbox).", adminUrl);
 
 await app.RunAsync();
+
+// Ordinary host shutdown. Probe mode above returns its failure count; a served host exits 0.
+return 0;
 
 /// <summary>True when the request arrived over loopback; the operator surface is local-only.</summary>
 static bool IsLoopback(Microsoft.AspNetCore.Http.HttpContext http)
