@@ -261,7 +261,7 @@ client — see `00-handoff.md` §8.4 — but `stowrsd` has no TLS listener, so i
 forwarding service itself talks to. Prove the service path against the real dcm4chee over `https`
 before enabling `Transport: STOW-RS` in production.
 
-### 3.5 Live STOW-RS check (`StowRsLiveCheck`)
+### 3.7 Live STOW-RS check (`StowRsLiveCheck`)
 
 ```
 dotnet run --project Code\Utilities\StowRsLiveCheck -c Release -- --url <stowBaseUrl> --file <instance.dcm>
@@ -271,3 +271,38 @@ Posts one instance with the production `StowRsClient`, prints the delivery verdi
 number of failed checks (0 = stored). It exists for exactly the gap the `http` rule creates: a lab
 DICOMweb peer without TLS can be reached by the client, never by the forwarding service. Point it at
 the real archive over `https` before enabling `Transport: STOW-RS`.
+
+### 3.8 Inbound STOW-RS (`Gateway:DicomWeb`)
+
+The receiving half: a sender that speaks DICOMweb and not DIMSE posts a study to the gateway instead
+of opening an association. Disabled by default, like every other listener.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Mounts the store endpoint at all |
+| `Prefix` | `/dicomweb` | Path base; the endpoint is `{Prefix}/studies` |
+| `ApiToken` | — | **Required.** Shared bearer token, at least 32 characters. Empty is a startup problem, not a request-time one |
+| `AllowCleartext` | `false` | Permits plain HTTP. Lab only; the value is echoed on `/health` so it cannot be left on unnoticed |
+| `MaxRequestBytes` | 50 MiB | Body cap (1 MiB – 512 MiB) |
+| `MaxInstancesPerRequest` | 100 | Instance cap per request (1 – 1000) |
+
+Behaviour worth knowing before you point a sender at it:
+
+- Requires `multipart/related` with a boundary; a bare `application/dicom` body is refused with 400 —
+  it is a different transaction, not the same one written shorter.
+- Stages through the same inbox and outbox as the DIMSE listener, so both transports agree about
+  patient identity and write one sidecar per instance.
+- Answers `200` when every instance was staged, `202` when some were, `409` when none were. The body is
+  Native DICOM Model XML carrying `ReferencedSOPSequence` and `FailedSOPSequence`, so a real sender can
+  tell what to retry.
+- `401` for a missing or wrong token, `403` for cleartext when `AllowCleartext` is false.
+
+Smallest working lab configuration:
+
+```powershell
+$env:Gateway__DicomWeb__Enabled='true'
+$env:Gateway__DicomWeb__ApiToken='<at least 32 characters>'
+$env:Gateway__DicomWeb__AllowCleartext='true'    # lab only
+# then, from the dcm4che toolkit:
+stowrs --url http://127.0.0.1:8081/dicomweb/studies --bearer <token> instance.dcm
+```

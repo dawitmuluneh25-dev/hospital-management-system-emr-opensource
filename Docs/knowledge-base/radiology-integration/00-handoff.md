@@ -342,7 +342,7 @@ commands; `MANIFEST.md` holds sizes, SHA-256 of every snapshot and the exclusion
 |---|---|---|
 | 0 | Decisions D1–D8, PACS/RIS conformance statements, AE-title/IP matrix, baseline legacy behaviour | **decisions closed, deployment facts open** — all eight signed 2026-12-20 (`12-decision-log.md` §1.1), engineering side closed (build gate, legacy contract test). Still open and not decisions: the `PatientCode` statement must be attached, the AE-title/IP matrix rows 1–4 and 6–8 are unfilled, and the installed dcm4chee's host/port/AE/TLS is unknown. See `Docs/Radiology-Integration-Phase-0-Readiness.md` |
 | 1 | `RAD_INT_*` tables + incremental scripts, `IntegrationTokenConfig`, `ServiceIdentityAttribute`, `IRadiologyIntegrationService` skeleton, RIG service shell, audit + log redaction | **built and verified 2026-12-17** — see §8.1. Safe to ship with flags off; not a substitute for the Phase 0 decisions |
-| 2 | C-STORE SCP, forward to PACS, STOW-RS inbound, study registration API, index, unmatched queue, outbox/retry, reconciliation | **built, proven against a third-party archive (2026-12-20)** — C-STORE SCP, registration, index, unmatched queue, outbox + C-STORE SCU forwarder, STOW-RS outbound client, report-only reconciliation, dead-letter replay. Evidence is no longer loopback-only: `--probe-pacs` exit 0 against `dcmqrscp`, a real `storescu` → RIG → `dcmqrscp` round trip, a real STOW to `stowrsd`, and outage/recovery without loss or duplicate (§8.4). Suite 95/95. Remaining: **STOW-RS inbound is not built** (plan §16 lists it in this phase), the production dcm4chee endpoint is still unknown, and no modality has sent a study on site |
+| 2 | C-STORE SCP, forward to PACS, STOW-RS inbound, study registration API, index, unmatched queue, outbox/retry, reconciliation | **built, proven against a third-party archive (2026-12-20)** — C-STORE SCP, registration, index, unmatched queue, outbox + C-STORE SCU forwarder, STOW-RS outbound client, report-only reconciliation, dead-letter replay. Evidence is no longer loopback-only: `--probe-pacs` exit 0 against `dcmqrscp`, a real `storescu` → RIG → `dcmqrscp` round trip, a real STOW to `stowrsd`, and outage/recovery without loss or duplicate (§8.4); plus **inbound STOW-RS**, the last scope item, proven with dcm4che's own `stowrs` client (§8.5). Suite 104/104. Remaining: the production dcm4chee endpoint is still unknown and no modality has sent a study on site — both external |
 | 3 | QIDO/WADO through RIG, viewer tokens, SPA study list, legacy coexistence | **slice started** — viewer token codec + mint/consume are in (2026-12-20); D2 now signed as dcm4chee, so the QIDO/WADO route can proxy DICOMweb directly rather than shimming it. The SPA study list and the token hand-off endpoint wait on the Phase 3 viewer design |
 | 4 | MLLP listener/sender, ADT^A08/A40, ORU^R01, message log, dead letter, operator screen | not started |
 | 5 | ORM^O01 both ways, accession correlation, MWL C-FIND SCP, legacy blob re-push | not started |
@@ -443,6 +443,33 @@ Two limits stated plainly, so this is not read as a Phase 2 sign-off:
 One operational finding worth keeping: a user-local .NET install needs `DOTNET_ROOT` for framework-
 dependent apphosts. Without it `Danphe.RadiologyGateway.exe` starts and dies with "You must install
 .NET to run this application" even though `dotnet --version` works — it looks like a missing runtime.
+
+### 8.5 Inbound STOW-RS (2026-12-20)
+
+Phase 2 listed "STOW-RS inbound" and it was the only scope item with no code. A DICOMweb-only sender
+had no way in: the gateway accepted DIMSE and nothing else. It now accepts `multipart/related` stores at
+`{Gateway:DicomWeb:Prefix}/studies` — default `/dicomweb/studies` — disabled until someone turns it on.
+
+| Check | What ran | Result |
+|---|---|---|
+| Real store | dcm4che `stowrs` → `http://127.0.0.1:8081/dicomweb/studies` with a bearer token | `Sent 1 objects`; response `application/dicom+xml` carrying `ReferencedSOPSequence` with the correct SOP Instance UID; sender exit 0 |
+| Staged, then forwarded | gateway → inbox → outbox → `dcmqrscp` | `/health`: `instancesAccepted=1`, `pacs.sent=1`, `pending=0`; the archive File-set gained the object with SOP UID `…9993.3.1.1` |
+| Wrong token, then no token | same client, bad and absent bearer | refused, non-zero exit, nothing staged |
+| Cleartext refused | `AllowCleartext=false` with an `http` URL | **403**, `instancesAccepted=0`, zero files staged |
+
+Two design points that are not obvious from the code:
+
+1. **It stages through the existing inbox and queue**, not a parallel path, so a study arriving by
+   DICOMweb gets the same patient-identity rules, the same registration sidecar and the same retry
+   behaviour as one arriving by DIMSE. Two transports writing to the archive by different routes is how
+   they end up disagreeing about who a patient is.
+2. **The status is derived, never passed in**: 200 when every instance was staged, 202 when some were,
+   409 when none were. A sender that received 200 cannot have had every part dropped, and "partial
+   success" cannot be claimed when nothing was written.
+
+Limit, stated plainly: this is proven against dcm4che's client on loopback, not against a hospital
+modality, and it does not close Phase 2 — the production dcm4chee endpoint and one real modality are
+still the missing evidence.
 
 ---
 

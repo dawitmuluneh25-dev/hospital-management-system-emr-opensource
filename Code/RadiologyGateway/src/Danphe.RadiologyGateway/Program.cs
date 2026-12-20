@@ -56,9 +56,13 @@ builder.Services.AddHostedService<EmrHeartbeatService>();
 // Inbound DIMSE. The inbox and its counters are singletons because the SCP, the retry loop, the
 // registration loop and /health must all observe the same state.
 builder.Services.AddSingleton<DicomScpState>();
+builder.Services.AddSingleton<DicomWebState>();
 builder.Services.AddSingleton<DicomForwardState>();
 builder.Services.TryAddSingleton<DicomInbox>();
 builder.Services.TryAddSingleton<DicomForwardQueue>();
+// Inbound DICOMweb shares the inbox and queue above, so both transports stage and forward through
+// one path instead of growing a second route into the archive.
+builder.Services.AddSingleton<StowRsReceiver>();
 // A dedicated client: STOW-RS posts large bodies to the archive, and sharing the EMR client's handler
 // would couple archive timeouts to EMR ones.
 builder.Services.AddHttpClient<StowRsClient>();
@@ -109,6 +113,7 @@ else
 app.MapGet("/health", (
     GatewayHealthState state,
     DicomScpState dicom,
+    DicomWebState dicomWeb,
     DicomForwardState forward,
     DicomForwardQueue forwardQueue,
     ReconciliationState reconciliation,
@@ -156,6 +161,19 @@ app.MapGet("/health", (
             registrationFailures = dicom.RegistrationFailures,
             lastInstanceUtc = dicom.LastInstanceUtc,
             lastError = dicom.LastError
+        },
+        dicomWeb = new
+        {
+            enabled = gateway.Value.DicomWeb.Enabled,
+            path = gateway.Value.DicomWeb.StudiesPath,
+            // A cleartext receiver is a lab configuration. Surfaced here so it cannot be left on
+            // unnoticed, the same way the outbound side reports its transport.
+            cleartextAllowed = gateway.Value.DicomWeb.AllowCleartext,
+            requests = dicomWeb.Requests,
+            instancesAccepted = dicomWeb.InstancesAccepted,
+            instancesRejected = dicomWeb.InstancesRejected,
+            lastRequestUtc = dicomWeb.LastRequestUtc,
+            lastError = dicomWeb.LastError
         },
         pacs = new
         {
@@ -336,6 +354,59 @@ app.MapPost("/admin/outbox/requeue", (RequeueRequest? request, DicomForwardQueue
     });
 });
 
+// ------------------------------------------------------------------------------------------------
+// Inbound DICOMweb (STOW-RS). Mounted only when enabled. Two controls are deliberate: a shared bearer
+// token, and cleartext refused unless the lab flag is set. This endpoint writes patient images to disk,
+// so an unauthenticated or plaintext variant would be a data-ingest hole rather than a convenience.
+// ------------------------------------------------------------------------------------------------
+if (options.DicomWeb.Enabled)
+{
+    app.MapPost(options.DicomWeb.StudiesPath, async (
+        HttpContext http,
+        StowRsReceiver receiver,
+        DicomWebState webState,
+        TimeProvider clock) =>
+    {
+        webState.RecordRequest(clock.GetUtcNow().UtcDateTime);
+
+        if (!http.Request.IsHttps && !options.DicomWeb.AllowCleartext)
+        {
+            return Results.Json(
+                new { error = "STOW-RS requires TLS. Set Gateway:DicomWeb:AllowCleartext=true only for an isolated lab." },
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        if (!HasValidToken(http, options.DicomWeb.ApiToken))
+        {
+            // Deliberately no distinction between a missing and a wrong token: a sender has no
+            // business learning which of the two it got wrong.
+            return Results.Json(
+                new { error = "A valid bearer token is required." },
+                statusCode: StatusCodes.Status401Unauthorized);
+        }
+
+        (IReadOnlyList<StowRsPart>? parts, string? error) =
+            await StowRsMultipart.ReadAsync(http.Request, options.DicomWeb, http.RequestAborted);
+
+        if (parts is null)
+        {
+            webState.RecordRejected(error ?? "Unreadable request body.");
+            return Results.Json(new { error }, statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        StowRsOutcome outcome = await receiver.ReceiveAsync(parts, http.RequestAborted);
+
+        // The status is derived from the outcome, so a sender cannot be told "stored" for an object
+        // that never reached the disk, nor "partial" when nothing was written at all.
+        return Results.Content(
+            StowRsResponse.Write(outcome),
+            StowRsResponse.ContentType,
+            statusCode: outcome.StatusCode);
+    });
+
+    app.Logger.LogInformation("Inbound DICOMweb (STOW-RS) accepting stores on {Path}.", options.DicomWeb.StudiesPath);
+}
+
 app.Logger.LogInformation("Radiology gateway admin listener on {AdminUrl} (/health, /metrics, /admin/outbox).", adminUrl);
 
 await app.RunAsync();
@@ -346,6 +417,31 @@ return 0;
 /// <summary>True when the request arrived over loopback; the operator surface is local-only.</summary>
 static bool IsLoopback(Microsoft.AspNetCore.Http.HttpContext http)
     => http.Connection.RemoteIpAddress is { } address && IPAddress.IsLoopback(address);
+
+/// <summary>
+/// True when the request carries the configured bearer token, compared in constant time.
+/// </summary>
+/// <remarks>
+/// A shared token is a blunt instrument, and it is the honest one here: the gateway has no identity
+/// provider for a modality, and the alternative — an unauthenticated store endpoint — is worse. Length
+/// is compared first because FixedTimeEquals throws on a length mismatch.
+/// </remarks>
+static bool HasValidToken(HttpContext http, string expected)
+{
+    string header = http.Request.Headers.Authorization.ToString();
+    const string Scheme = "Bearer ";
+
+    if (header.Length <= Scheme.Length || !header.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase))
+    {
+        return false;
+    }
+
+    byte[] presented = Encoding.UTF8.GetBytes(header[Scheme.Length..].Trim());
+    byte[] required = Encoding.UTF8.GetBytes(expected);
+
+    return presented.Length == required.Length
+        && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(presented, required);
+}
 
 /// <summary>Body of a re-queue request: everything, or an explicit list from <c>GET /admin/outbox</c>.</summary>
 /// <param name="All">Re-queue every dead letter.</param>

@@ -36,6 +36,9 @@ public sealed class GatewayOptions
     /// <summary>Index-versus-archive reconciliation. Disabled by default.</summary>
     public ReconciliationOptions Reconciliation { get; set; } = new();
 
+    /// <summary>Inbound DICOMweb receiver (STOW-RS). Disabled by default.</summary>
+    public DicomWebOptions DicomWeb { get; set; } = new();
+
     /// <summary>
     /// Returns human-readable configuration problems. An empty list means the gateway can start
     /// and authenticate; anything else is reported on <c>/health</c> and logged at startup.
@@ -116,6 +119,10 @@ public sealed class GatewayOptions
         // Reconciliation without a configured archive would query nothing and report a clean bill of
         // health for an archive it never reached.
         problems.AddRange(Reconciliation.Validate());
+
+        // An enabled STOW-RS receiver without a token would accept patient images from anyone who can
+        // reach the port, so the token is a startup problem rather than a request-time nuisance.
+        problems.AddRange(DicomWeb.Validate());
 
         if (Reconciliation.Enabled && !Pacs.Enabled)
         {

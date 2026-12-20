@@ -133,9 +133,14 @@ modality). Full detail and commands are in `00-handoff.md` §8.4.
 **What this does and does not settle.** It settles "the gateway has only been tested against its own
 doubles": every transport path now has a peer written by someone else. It does **not** settle D2's
 deployment fact — `dcmqrscp` has no QIDO/WADO, no AE provisioning and no retention policy, and
-`stowrsd` has no TLS, so the gateway's own STOW path could only be exercised through the client
+`stowrsd` has no TLS, so the gateway's own outbound STOW path could only be exercised through the client
 (`Code/Utilities/StowRsLiveCheck`) rather than the forwarding service. One run against the installed
 dcm4chee over HTTPS and one study from a real modality remain the only evidence that closes Phase 2.
+
+The **inbound** direction has since closed: the gateway accepts STOW-RS itself and was driven by
+dcm4che's `stowrs` client including the refusals — wrong token, absent token, cleartext (`00-handoff.md`
+§8.5). So both directions now have evidence against software we did not write; neither yet has evidence
+against the archive we will deploy.
 
 ## 3. How these are used
 
