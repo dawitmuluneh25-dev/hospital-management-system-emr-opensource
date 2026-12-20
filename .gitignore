@@ -48,7 +48,7 @@ appsettings.*.local.json
 # It holds patient imaging data and must never be committed.
 /dicom-inbox/
 
-# Third-party DICOM test-harness installers (DVTk and its definition files), kept on disk
-# for the lab but never in history: ~95 MB of binaries no build or reader needs.
+# Third-party DICOM test-harness installers (DVTk). They live outside the repository, with the
+# other lab toolchains; the rule stays so a stray copy dropped here can never enter history.
 /Emulators/
 
