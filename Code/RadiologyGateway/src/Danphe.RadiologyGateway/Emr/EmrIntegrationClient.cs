@@ -161,6 +161,30 @@ public sealed class EmrIntegrationClient
             .ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Records an inbound ORU^R01 as a revision against its order. Idempotent on the control id, so a
+    /// retried message writes nothing.
+    /// </summary>
+    /// <param name="report">Result as the gateway parsed it.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public async Task<ReportIntakeResultDto> RecordReportAsync(
+        ReportIntakeDto report,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+
+        string correlationId = string.IsNullOrWhiteSpace(report.SourceControlId)
+            ? Guid.NewGuid().ToString("N")
+            : report.SourceControlId;
+
+        using HttpRequestMessage request = CreateRequest(HttpMethod.Post, _options.Emr.ReportPath, correlationId);
+        request.Content = JsonContent.Create(report, options: JsonOptions);
+
+        using HttpResponseMessage response = await SendAsync(request, correlationId, cancellationToken).ConfigureAwait(false);
+        return await ReadEnvelopeAsync<ReportIntakeResultDto>(response, correlationId, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)
     {
         string correlationId = Guid.NewGuid().ToString("N");

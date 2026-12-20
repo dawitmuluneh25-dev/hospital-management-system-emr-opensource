@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Sockets;
 using Danphe.RadiologyGateway.Configuration;
+using Danphe.RadiologyGateway.Emr;
+using DanpheEMR.Contracts.Radiology;
 using Microsoft.Extensions.Options;
 
 namespace Danphe.RadiologyGateway.Hl7;
@@ -19,6 +21,7 @@ internal sealed class MllpListener : BackgroundService
     private readonly IOptions<GatewayOptions> _options;
     private readonly Hl7State _state;
     private readonly Hl7Inbox _inbox;
+    private readonly EmrIntegrationClient _emr;
     private readonly TimeProvider _clock;
     private readonly ILogger<MllpListener> _logger;
 
@@ -27,12 +30,14 @@ internal sealed class MllpListener : BackgroundService
         IOptions<GatewayOptions> options,
         Hl7State state,
         Hl7Inbox inbox,
+        EmrIntegrationClient emr,
         TimeProvider clock,
         ILogger<MllpListener> logger)
     {
         _options = options;
         _state = state;
         _inbox = inbox;
+        _emr = emr;
         _clock = clock;
         _logger = logger;
     }
@@ -191,10 +196,18 @@ internal sealed class MllpListener : BackgroundService
         // forget it, while no report row was ever created. AE says "understood, not processed, keep it"
         // - which is true, and which is what makes the result survive until Phase 4b can act on it.
         // AR would be wrong here: it tells the sender to stop retrying.
+        if (Hl7OruParser.IsOru(message!) && hl7.IntakeOru)
+        {
+            return await IntakeOruAsync(message!, peer, hl7, now, cancellationToken).ConfigureAwait(false);
+        }
+
         if (!Hl7AdtMapper.IsAdt(message!))
         {
-            string reason = "Message type " + message!.MessageType
-                + " is not accepted by this gateway yet; no result path exists (Phase 4b).";
+            string reason = Hl7OruParser.IsOru(message!)
+                ? "Message type " + message!.MessageType
+                    + " is not accepted: ORU intake is disabled on this gateway (Gateway:Hl7:IntakeOru)."
+                : "Message type " + message!.MessageType
+                    + " is not accepted by this gateway yet; no handler exists for it.";
 
             _state.RecordNak(reason);
             _logger.LogWarning(
@@ -230,6 +243,76 @@ internal sealed class MllpListener : BackgroundService
             _state.RecordNak(Reason + " " + ex.Message);
             _logger.LogError(ex, "Failed to stage an HL7 message from {Peer}.", peer);
             return Hl7Ack.BuildAck(message, Hl7Ack.ApplicationError, Reason, hl7, now);
+        }
+    }
+
+    /// <summary>
+    /// Records an inbound result through the EMR and returns the acknowledgement to send.
+    /// </summary>
+    /// <remarks>
+    /// The three outcomes are deliberately different acknowledgements. A message this parser cannot read is
+    /// rejected (<c>AR</c>): resending the same bytes cannot help. A message the EMR refuses on content
+    /// (unknown order, empty body) is also <c>AR</c>, with the reason in MSA-3 so it is fixable. Everything
+    /// else — flag off, EMR unreachable, timeout — is <c>AE</c>, because the message is fine and only the
+    /// path is not, and the sender should keep it.
+    /// </remarks>
+    private async Task<string> IntakeOruAsync(
+        Hl7Message message,
+        string peer,
+        Hl7Options hl7,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        if (!Hl7OruParser.TryParse(message, out ReportIntakeDto? report, out string? parseError))
+        {
+            _state.RecordNak(parseError!);
+            _logger.LogWarning("Refused ORU from {Peer}: {Reason}", peer, parseError);
+            return Hl7Ack.BuildAck(message, Hl7Ack.ApplicationReject, parseError, hl7, now);
+        }
+
+        try
+        {
+            ReportIntakeResultDto result = await _emr.RecordReportAsync(report!, cancellationToken).ConfigureAwait(false);
+
+            _state.RecordAck();
+            _state.LastMessageType = message.MessageType;
+            _state.LastMessageUtc = now;
+
+            _logger.LogInformation(
+                "Recorded ORU control id {ControlId} from {Peer} as revision {Revision} of requisition {Requisition}.",
+                message.ControlId,
+                peer,
+                result.RevisionNumber,
+                result.ImagingRequisitionId);
+
+            return Hl7Ack.BuildAck(message, Hl7Ack.Accepted, null, hl7, now);
+        }
+        catch (EmrIntegrationException ex) when (ex.StatusCode == HttpStatusCode.BadRequest)
+        {
+            _state.RecordNak(ex.Message);
+            _logger.LogWarning(
+                "The EMR rejected ORU control id {ControlId} from {Peer}: {Reason}",
+                message.ControlId,
+                peer,
+                ex.Message);
+
+            return Hl7Ack.BuildAck(message, Hl7Ack.ApplicationReject, ex.Message, hl7, now);
+        }
+        catch (EmrIntegrationException ex)
+        {
+            _state.RecordNak(ex.Message);
+            _logger.LogWarning(
+                "Could not record ORU control id {ControlId} from {Peer}: {Reason}",
+                message.ControlId,
+                peer,
+                ex.Message);
+
+            return Hl7Ack.BuildAck(
+                message,
+                Hl7Ack.ApplicationError,
+                "The result could not be recorded; it was not accepted.",
+                hl7,
+                now);
         }
     }
 }

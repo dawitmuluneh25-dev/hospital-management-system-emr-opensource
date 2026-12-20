@@ -65,4 +65,75 @@ public static class Hl7Escape
 
         return escaped.ToString();
     }
+
+    /// <summary>
+    /// Turns escape sequences back into the characters they stand for, so stored text reads as the
+    /// radiologist wrote it rather than as <c>\F\</c> and <c>\.br\</c>.
+    /// </summary>
+    /// <remarks>
+    /// An unrecognised or unterminated sequence is left exactly as received. Guessing at it would corrupt
+    /// text that some other system may be using deliberately.
+    /// </remarks>
+    public static string Undo(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        StringBuilder plain = new(value.Length);
+        int index = 0;
+
+        while (index < value.Length)
+        {
+            char current = value[index];
+
+            if (current != '\\')
+            {
+                plain.Append(current);
+                index++;
+                continue;
+            }
+
+            int closing = value.IndexOf('\\', index + 1);
+            if (closing < 0)
+            {
+                // Unterminated: keep the rest verbatim.
+                plain.Append(value, index, value.Length - index);
+                break;
+            }
+
+            string token = value.Substring(index + 1, closing - index - 1);
+
+            switch (token)
+            {
+                case "E":
+                    plain.Append('\\');
+                    break;
+                case "F":
+                    plain.Append('|');
+                    break;
+                case "S":
+                    plain.Append('^');
+                    break;
+                case "R":
+                    plain.Append('~');
+                    break;
+                case "T":
+                    plain.Append('&');
+                    break;
+                case ".br":
+                case ".ce":
+                    plain.Append(Environment.NewLine);
+                    break;
+                default:
+                    plain.Append(value, index, closing - index + 1);
+                    break;
+            }
+
+            index = closing + 1;
+        }
+
+        return plain.ToString();
+    }
 }

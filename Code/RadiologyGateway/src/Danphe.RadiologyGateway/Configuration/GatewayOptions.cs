@@ -196,6 +196,8 @@ public sealed class GatewayOptions
 
         /// <summary>Relative path of the outbox endpoints (Phase 4, result delivery).</summary>
         public string OutboxPath { get; set; } = "api/Integration/Radiology/outbox";
+        /// <summary>Where an inbound ORU^R01 is recorded. Separate from the outbox: the two directions fail apart.</summary>
+        public string ReportPath { get; set; } = "api/Integration/Radiology/reports";
     }
 
     /// <summary>Listener for <c>/health</c> and <c>/metrics</c>; ops-only, never public.</summary>

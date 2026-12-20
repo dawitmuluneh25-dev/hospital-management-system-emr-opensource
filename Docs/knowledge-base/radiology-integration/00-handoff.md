@@ -643,9 +643,16 @@ uses, which cannot be derived from the repository. So an external result is stor
 auditable, but it does not yet appear in the legacy report view — and it is not yet a "signed report
 row" in the plan's sense.
 
-**Consequence for the listener.** ORU^R01 is still answered AE at the MLLP listener (§8.8), because
-the gateway cannot parse one yet. The refusal stays correct until the parsing half lands: a sender that is
-told AE keeps the message, which is exactly what should happen while the path is half-built.
+**The listener half.** `Hl7OruParser` reads an ORU^R01 into the intake DTO: accession from OBR-3 then
+OBR-2 then ORC-3 then ORC-2; body from narrative OBX-5 and NTE-3 in document order with escape sequences
+undone; status from OBR-25 then OBX-11 and **`P` when the sender asserted none** — never `F`, because
+recording a result as final is a claim nobody made. `Gateway:Hl7:IntakeOru` (default false) is the switch:
+off, an ORU is answered `AE` and nothing is stored; on, it is posted before the `AA`, so persistence still
+precedes the acknowledgement. Three outcomes stay distinct — unreadable → `AR`, content the EMR refuses →
+`AR` with the reason in MSA-3, path failure → `AE`.
+
+Verified 2026-12-21 with `hl7snd`: `MSA|AA|PROBE-ORU-1`, and the endpoint received the parsed DTO with
+`ReportStatus "P"` and `ReportText "No acute abnormality"`. Gateway suite 173/173.
 
 **Proven against real SQL**, not a stub: 6 new harness checks (56 total) — revision 1 recorded, a retried
 control id is idempotent and writes nothing, a new control id becomes revision 2, an accession naming no

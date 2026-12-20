@@ -42,6 +42,12 @@ public sealed class Hl7Options
     /// </summary>
     public bool RegisterAdt { get; set; } = true;
 
+    /// <summary>
+    /// Accept inbound ORU^R01 as a report revision. Default false: until an operator turns it on, an ORU is
+    /// answered AE, which is the safe answer for a site that has no report path wired to its EMR yet.
+    /// </summary>
+    public bool IntakeOru { get; set; }
+
     /// <summary>How often the registration sweep looks for unmarked messages.</summary>
     public int RegistrationPollSeconds { get; set; } = 15;
 

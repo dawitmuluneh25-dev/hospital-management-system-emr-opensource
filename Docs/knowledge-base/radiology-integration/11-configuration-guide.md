@@ -328,12 +328,13 @@ What the listener answers:
 | Situation | ACK | Stored |
 |---|---|---|
 | Parsed and written to disk | `MSA\|AA\|<control id>` | Yes |
-| Parsed, but **no handler for the message type** (ORU, ORM) | `MSA\|AE\|<control id>\|<reason>` | No — refused before staging |
+| Parsed `ORU^R01` with intake **off**, or any other unhandled type | `MSA\|AE\|<control id>\|<reason>` | No — refused before staging |
+| Parsed `ORU^R01` with `Gateway:Hl7:IntakeOru` **on** | `MSA\|AA\|<control id>` if the EMR recorded it | Recorded through the EMR, not staged |
 | Parsed but could not be stored | `MSA\|AE\|<control id>\|<reason>` | No — the sender keeps it |
 | Not parseable (no MSH, no MSH-9, no MSH-10) | `MSA\|AR\|\|<reason>` | No |
 | Framing broken or message truncated | none; the connection is closed | No |
 
-The third row exists because of what the old behaviour cost. Until Phase 4 closure, an `ORU^R01` was
+The refusal rows exist because of what the old behaviour cost. Until Phase 4 closure, an `ORU^R01` was
 written to disk, acknowledged `AA`, and then marked `IGNORED` by the sweep — the RIS was told its result had
 been accepted and was entitled to forget it, while no report row was ever created. Only ADT has a handler,
 so anything else is now answered `AE` with the type named in MSA-3, and nothing is stored. `AE` rather than
@@ -405,6 +406,18 @@ gated by its own flag, and exposed as POST api/Integration/Radiology/reports.
 key and a foreign key to the requisition, so it holds exactly one report per order. A corrected result
 must not overwrite a signed one, and altering a legacy table is outside the add-only scope, so revisions
 are stored separately and the legacy row remains the current view.
+
+**Where the listener fits.** `Gateway:Hl7:IntakeOru` (default **false**) is what turns the refusal into a
+recording. With it off, an `ORU^R01` is answered `AE` and nothing is stored; with it on, the gateway parses
+the message with `Hl7OruParser` and posts the DTO to this endpoint before acknowledging, so persistence
+still precedes the `AA`. The three outcomes are distinct on purpose: unreadable message → `AR`; content the
+EMR refuses (unknown order, empty body) → `AR` with the reason in MSA-3; flag off, EMR down or timeout →
+`AE`, so the sender keeps it.
+
+Verified 2026-12-21 with `hl7snd` against this endpoint through a stand-in: an `ORU^R01` carrying
+`OBR-3 ACC-9` and `OBX-5 No acute abnormality` returned `MSA|AA|PROBE-ORU-1`, and the endpoint received
+`{"AccessionNumber":"ACC-9","ReportStatus":"P","ReportText":"No acute abnormality","SignedOn":"2026-12-21T12:00:00Z","SourceControlId":"PROBE-ORU-1",...}`
+— status defaulted to `P` because the message asserted none, and `SignedOn` fell back to MSH-7.
 
 **What this endpoint deliberately does not do.** It does not write RAD_PatientImagingReport. Recording
 and displaying are separate changes: the projection needs the status vocabulary the legacy report screen

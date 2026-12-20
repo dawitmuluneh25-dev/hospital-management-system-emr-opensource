@@ -1,4 +1,7 @@
+using System.Net;
 using Danphe.RadiologyGateway.Configuration;
+using Danphe.RadiologyGateway.Emr;
+using Danphe.RadiologyGateway.Security;
 using Danphe.RadiologyGateway.Hl7;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -80,6 +83,35 @@ public sealed class Hl7ListenerTests : IDisposable
     }
 
     [Fact]
+    public async Task An_ORU_is_recorded_and_accepted_when_intake_is_enabled()
+    {
+        (MllpListener listener, Hl7State state, Hl7Inbox inbox) = Build(intakeOru: true);
+
+        string ack = await listener.HandleMessageAsync(Oru(), "127.0.0.1", CancellationToken.None);
+
+        Assert.True(Hl7Message.TryParse(ack, out Hl7Message? parsed, out string? error), error);
+        Assert.Equal(Hl7Ack.Accepted, parsed!.Header("MSA", 1));
+        Assert.Equal("ORU-1", parsed.Header("MSA", 2));
+        Assert.Equal(1, state.AcksSent);
+
+        // Recorded synchronously through the EMR, so persistence still precedes the AA; nothing needs to
+        // be staged for a later sweep because nothing is deferred.
+        Assert.Equal(0, Staged(inbox));
+    }
+
+    [Fact]
+    public async Task An_ORU_the_EMR_refuses_is_answered_AR_with_the_reason()
+    {
+        (MllpListener listener, Hl7State state, _) = Build(intakeOru: true, handler: new RejectingHandler());
+
+        string ack = await listener.HandleMessageAsync(Oru(), "127.0.0.1", CancellationToken.None);
+
+        Assert.True(Hl7Message.TryParse(ack, out Hl7Message? parsed, out _));
+        Assert.Equal(Hl7Ack.ApplicationReject, parsed!.Header("MSA", 1));
+        Assert.Contains("does not name an existing requisition", parsed.Header("MSA", 3), StringComparison.Ordinal);
+        Assert.Equal(0, state.AcksSent);
+    }
+    [Fact]
     public async Task A_refusal_says_why_so_the_sender_is_not_left_guessing()
     {
         (MllpListener listener, _, _) = Build();
@@ -104,21 +136,58 @@ public sealed class Hl7ListenerTests : IDisposable
             ? Directory.GetFiles(inbox.Root, "*.hl7", SearchOption.AllDirectories).Length
             : 0;
 
-    private (MllpListener Listener, Hl7State State, Hl7Inbox Inbox) Build()
+    private (MllpListener Listener, Hl7State State, Hl7Inbox Inbox) Build(
+        bool intakeOru = false,
+        HttpMessageHandler? handler = null)
     {
         GatewayOptions gateway = new GatewayOptions();
         gateway.Hl7.Enabled = true;
         gateway.Hl7.StorageDirectory = _root;
         gateway.Hl7.AllowedSenderAddresses = Array.Empty<string>();
+        gateway.Hl7.IntakeOru = intakeOru;
+        gateway.Emr.BaseUrl = "http://emr.test/";
+        gateway.IntegrationToken.SigningKey = new string('k', 40);
 
         IOptions<GatewayOptions> options = Options.Create(gateway);
         Hl7Inbox inbox = new Hl7Inbox(options);
         Hl7State state = new Hl7State();
 
+        HttpClient http = new HttpClient(handler ?? new AcceptingHandler()) { BaseAddress = new Uri(gateway.Emr.BaseUrl) };
+        ServiceTokenProvider tokens = new ServiceTokenProvider(options, TimeProvider.System);
+        EmrIntegrationClient emr = new EmrIntegrationClient(
+            http, tokens, options, NullLogger<EmrIntegrationClient>.Instance);
+
         MllpListener listener = new MllpListener(
-            options, state, inbox, TimeProvider.System, NullLogger<MllpListener>.Instance);
+            options, state, inbox, emr, TimeProvider.System, NullLogger<MllpListener>.Instance);
 
         return (listener, state, inbox);
+    }
+
+    /// <summary>Answers the intake endpoint as a working EMR would.</summary>
+    private sealed class AcceptingHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "{\"Status\":\"OK\",\"Results\":{\"InboundReportId\":7,\"ImagingRequisitionId\":1," +
+                    "\"RevisionNumber\":1,\"Duplicate\":false,\"Status\":\"P\",\"Message\":\"recorded\"}}",
+                    System.Text.Encoding.UTF8,
+                    "application/json")
+            });
+    }
+
+    /// <summary>Answers as an EMR does when it refuses the content: 400 with a reason.</summary>
+    private sealed class RejectingHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent(
+                    "{\"Status\":\"FAIL\",\"ErrorMessage\":\"Accession 'RAD-00099999' does not name an existing requisition.\"}",
+                    System.Text.Encoding.UTF8,
+                    "application/json")
+            });
     }
 
     private static string Adt() =>
