@@ -522,20 +522,20 @@ Sequencing rationale: each phase is independently shippable and reversible; Phas
 
 ---
 
-## 17. Open decisions
+## 17. Decisions and their status
 
-**Status: 7 of 8 signed on 2026-12-20** — the authoritative record, with approvers and dates, is
-`12-decision-log.md` §1.1. Only D2 remains open. This list is kept as the decision statement; if it
+**Status: all 8 signed** — the authoritative record, with approvers and dates, is
+`12-decision-log.md` §1.1. D2 was the last, settled 2026-12-20. This list is kept as the decision statement; if it
 disagrees with the log, the log wins and this section is the defect.
 
 1. **Order ownership** — **signed: EMR-owned until a RIS is procured** (radiology head, 2026-12-20).
    Accession stays `RAD-{ImagingRequisitionId:D8}`; Phase 5 builds no external order intake.
-2. **PACS product and services** — **OPEN, but narrowed.** Does it offer STOW-RS/WADO-RS, or DIMSE
-   only? On-premise or cloud? Three candidates are now documented in `Docs/conformance/` and compared
-   in `12-decision-log.md` §2.1: all three support the DIMSE floor (C-STORE + C-FIND) and all three are
-   on-premise, so only the DICOMweb question — and which archive is actually being installed — remains.
-   Note that Sante publishes **no** conformance statement for its PACS; if Sante is chosen, a
-   `storescu`/`findscu` sweep against the installed system replaces the missing document.
+2. **PACS product and services** — **signed: dcm4chee Arc 5.29.2**, DICOMweb (STOW-RS, QIDO-RS,
+   WADO-RS, UPS-RS) **and** DIMSE, on-premise (IT lead, 2026-12-20). Consequence: outbound *may* use
+   STOW-RS, but C-STORE stays the floor and the default so the transport can be a configuration change
+   rather than a rewrite; Phase 3 can proxy DICOMweb directly instead of shimming it. The installed
+   host, port, AE title and TLS profile are deployment facts, still unknown — run `--probe-pacs`
+   against the real instance and attach the report.
 3. **Viewer** — **signed: keep Cornerstone 2.2.8 for legacy studies, add a separate DICOMweb route for
    new studies** (radiology head, 2026-12-20). No component is replaced.
 4. **Pixel storage for new studies** — **signed: PACS-only confirmed, `DCM_DicomFiles` frozen** (IT lead,

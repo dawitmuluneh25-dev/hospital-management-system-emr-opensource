@@ -22,7 +22,7 @@ vendor's conformance statement.
 | **D6** | Patient identity: `PatientCode` authoritative, written stability statement on file; studies match by default | **followed** | 2026-12-20 | Dawit K (administration) | Matching proceeds without human interposition; `RAD_INT_UnmatchedStudy` stays as the safety net for identity failures, not as the normal path |
 | **D7** | De-identification/export: not in scope now; trigger is the first teaching or research request | **followed** | 2026-12-30 | Dawit M (compliance) | No PS3.15 Annex E pipeline is built in Phase 6 unless that trigger fires |
 | **D8** | Legacy controller hardening: approve as a separate change, scheduled after Phase 2 has coverage | **followed** | 2026-12-21 | Fitsum G (IT security) | `[AuthorizationFilter]` is **not** added by this programme; the exposure stays open until that separate change lands |
-| **D2** | What the PACS speaks: DIMSE, DICOMweb, or both; on-premise or cloud | **open** | — | PACS vendor | See §2. Blocks outbound design, certificate scope and the firewall rules for the archive |
+| **D2** | PACS product and transport: **dcm4chee Arc 5.29.2**, DICOMweb (STOW-RS/QIDO-RS/WADO-RS/UPS-RS) **and** DIMSE, on-premise | **followed** | 2026-12-20 | IT lead (Fitsum G) | Outbound may use STOW-RS where configured, with C-STORE kept as the floor; Phase 3 can proxy DICOMweb directly instead of shimming it. Certificate scope and archive firewall rules are now answerable from the vendor statement in `Docs/conformance/` |
 
 Three records worth keeping with the signatures:
 
@@ -57,15 +57,22 @@ Three records worth keeping with the signatures:
 
 ## 2. Decisions still open
 
-**One of eight.** D1, D3–D8 were signed on 2026-12-20 (D7 dated 2026-12-30, D8 dated 2026-12-21) — see §1.1.
+**None.** All eight Phase 0 decisions were signed on 2026-12-20 (D7 dated 2026-12-30, D8 dated
+2026-12-21) — see §1.1. D2 was the last, settled as **dcm4chee Arc 5.29.2**, DICOMweb plus DIMSE,
+on-premise.
 
-| ID | Question | Why it matters | Decision owner | What unblocks it |
-|---|---|---|---|---|
-| **D2** | What does the PACS actually offer: STOW-RS/WADO-RS, or DIMSE only? On-premise or cloud? | Picks the primary transport per endpoint, and cloud affects TLS, latency and egress cost. Also fixes the certificate scope and the archive firewall rules | Radiology vendor | The vendor's DICOM conformance statement. The Orthanc 1.13.1 and dcm4chee Arc 5.36 documents in the repository root describe the **test** archives; they do not answer this for the production PACS |
+Two consequences worth stating, because "D2 is signed" is not the same as "D2 is verifiable":
 
-Until D2 is signed, the C-STORE SCU forwarder is built to the DIMSE floor only (C-STORE + C-FIND,
-which every candidate answer requires) and DICOMweb forwarding stays unimplemented — building it now
-would be implementing a guess and would breach §3's rule.
+1. **The endpoint is still not known.** Which host, port, AE title and TLS profile the installed
+   dcm4chee will use is a deployment fact, not a decision. Until it exists, every gateway proof is
+   against a loopback double and Phase 2's exit criterion cannot be signed.
+2. **The test archive and the production archive may differ.** `Docs/conformance/` describes
+   dcm4chee Arc 5.29.2 generically; the installed version, its DICOMweb base URL and whether UPS-RS is
+   enabled are site facts. Run `--probe-pacs` against the real instance and attach the report here.
+
+With DICOMweb now available, outbound may use STOW-RS where configured — but **C-STORE remains the
+floor and the default**, because it works against every candidate and because a transport swap should
+be a configuration change, not a rewrite.
 
 ### 2.1 What the three candidate archives actually support
 

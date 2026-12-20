@@ -18,7 +18,7 @@ D1–D8), `00-handoff.md` §9 (prerequisites) and §10 (backlog).
 | Legacy ingest baseline captured **with a test** | **done** | `Code/Utilities/LegacyDicomContractTest` — 23 checks, exit 0; drift injection fails it (exit 1) |
 | Build gate runnable on the build host | **done** | `dotnet` 8.0.302 + net461 reference assemblies; solution builds with 0 errors |
 | Order ownership decided (D1) | **signed 2026-12-20** — EMR-owned | `12-decision-log.md` §1.1 |
-| PACS/RIS capability confirmed (D2) | **open — external** | needs the vendor conformance statement |
+| PACS/RIS capability confirmed (D2) | **signed 2026-12-20** — dcm4chee Arc 5.29.2, DICOMweb + DIMSE, on-premise | `12-decision-log.md` §1.1, `Docs/conformance/` |
 | Viewer strategy decided (D3) | **signed 2026-12-20** — legacy viewer kept, DICOMweb route added | `12-decision-log.md` §1.1 |
 | Pixel storage confirmed (D4) | **signed 2026-12-20** — PACS-only confirmed | `12-decision-log.md` §1.1, DT-3 |
 | Gateway runtime confirmed (D5) | **signed 2026-12-20** — .NET 8 service confirmed | `12-decision-log.md` §1.1, DT-1 |
@@ -27,12 +27,13 @@ D1–D8), `00-handoff.md` §9 (prerequisites) and §10 (backlog).
 | Legacy controller hardening (D8) | **signed** (dated 2026-12-21) — separate change | `12-decision-log.md` §1.1 |
 | AE-title / IP matrix | **template ready**, values need the network owner | §4 |
 | Firewall and certificate requests raised | **open — IT** | `11-configuration-guide.md` §4–5 |
-| Conformance statements reviewed | **open — vendor** | §5 |
+| Conformance statements reviewed | **done** — three candidates documented in `Docs/conformance/`, compared in the decision log §2.1; dcm4chee selected | §5 |
 
 Nothing in Phase 1 was blocked by the open items: it is built, merged and verified behind flags that
-default to `'0'` (commit `31287aba`). **Phase 2 is now blocked by D2 alone** — D5 is signed, so the
-gateway topology is settled; what remains unknown is which transport the production PACS accepts. That
-is a vendor document, not a decision anyone here can take.
+default to `'0'` (commit `31287aba`). **D2 is signed**, so the transport question is answered: the
+archive is dcm4chee Arc 5.29.2 with DICOMweb and DIMSE, on-premise. What remains is not a decision but
+a deployment fact — the real host, port, AE title and TLS profile — and until an endpoint exists, every
+gateway proof is against a loopback double.
 
 ---
 
@@ -246,8 +247,8 @@ Not automated, needs a human, one sitting, before Phase 2:
 - [x] D1, D3–D8 signed in `12-decision-log.md` with date and approver (all followed their
       recommendations; no phase is stopped) — **D2 still open**, blocked on the vendor conformance
       statement
-- [ ] D2 signed
-- [ ] PACS conformance statement received and reviewed against §3 D2
+- [x] D2 signed 2026-12-20: dcm4chee Arc 5.29.2, DICOMweb + DIMSE, on-premise
+- [x] Conformance statements received for all three candidates; dcm4chee selected (`Docs/conformance/`)
 - [ ] AE-title / IP matrix (§4) complete, every row owned
 - [ ] Firewall and certificate requests raised
 - [x] Build gate runnable and green
