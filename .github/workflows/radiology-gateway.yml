@@ -13,7 +13,7 @@
 #   * the net461 smoke and legacy-contract harnesses — same reason, plus a database.
 #   * anything needing a real archive: the loopback double is the whole point of the gateway tests.
 #
-# The commands match what was verified locally on 2026-12-20: 95/95 tests, 0 warnings.
+# The commands match what was verified locally on 2026-12-20: 166/166 tests, 0 errors.
 name: Radiology gateway
 
 on:

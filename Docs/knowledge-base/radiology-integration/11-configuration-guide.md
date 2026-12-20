@@ -344,3 +344,56 @@ hl7snd -c 127.0.0.1:2575 adt-a08.hl7
 
 `hl7snd` prints the ACK it receives, so the acknowledgement is observable from the sender's side rather
 than inferred from a log. A message with an empty MSH-10 is a fast way to see the AR path.
+
+### 3.10 Outbound HL7 v2 result delivery (`Gateway:Hl7Outbound`)
+
+The sending half. The EMR queues an `ORU^R01`, the gateway renders it, opens an MLLP connection to the
+RIS/HIS, and reports what the peer said. Disabled by default, and disabled independently of `Gateway:Hl7`:
+a site may accept ADT long before it is allowed to emit results.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Delivers at all |
+| `Host` | `127.0.0.1` | Peer address |
+| `Port` | `2575` | Peer MLLP port |
+| `UseTls` | `false` | **Required for any non-loopback host.** A cleartext peer off the loopback is a startup problem |
+| `AllowUntrustedCertificate` | `false` | Accept an unvalidated peer certificate. Lab only: with this on, TLS is obfuscation |
+| `SendingApplication` / `SendingFacility` | `DANPHE_RIG` / `DANPHE` | MSH-3 / MSH-4 |
+| `ReceivingApplication` / `ReceivingFacility` | — | **Required.** MSH-5 / MSH-6. A message addressed to nobody is refused by well-behaved interfaces, and the failure then looks like a network fault |
+| `VersionId` | `2.5.1` | MSH-12 |
+| `PollSeconds` | 15 | How often the outbox is polled (minimum 5) |
+| `MaxBatch` | 20 | Rows per poll (1 – 100) |
+| `ConnectTimeoutSeconds` | 10 | TCP connect timeout (1 – 120) |
+| `AckTimeoutSeconds` | 15 | How long to wait for the acknowledgement (1 – 300) |
+| `MaxAckBytes` | 64 KiB | Largest accepted acknowledgement |
+| `MaxAttempts` | 10 | Attempts before a row is dead-lettered (1 – 50). Counted on the row, so it survives a restart |
+
+The EMR side is gated by `Radiology.Integration.ResultDelivery` and exposes four endpoints the gateway
+uses: `POST /outbox` (enqueue), `GET /outbox?take=`, `POST /outbox/{id}/outcome` and
+`POST /outbox/{id}/requeue`.
+
+**What counts as delivered.** Only `AA` for the control id that was sent. Not a successful connection,
+not a written frame, not `AE`, and not an acknowledgement that echoes a different control id. The control
+id is the outbox row's idempotency key, sanitised once and used for both the header and the check, so a
+retry is recognisably the same message rather than a new result.
+
+**Retry schedule.** The EMR owns it: attempts 1, 2, 4, 8, 16, 32 then every 60 minutes, stored in
+`NextAttemptOn`. It is capped at an hour rather than the plan's 24 because a result a day late has no
+clinical value — parking it as `DEAD_LETTER`, where an operator sees it, is more honest than retrying
+quietly until it is irrelevant.
+
+**Lab run, with the third-party receiver:**
+
+```powershell
+$env:Gateway__Hl7Outbound__Enabled='true'
+$env:Gateway__Hl7Outbound__Host='127.0.0.1'
+$env:Gateway__Hl7Outbound__Port='2576'
+$env:Gateway__Hl7Outbound__ReceivingApplication='RIS'
+$env:Gateway__Hl7Outbound__ReceivingFacility='RISFAC'
+# then, from the dcm4che toolkit:
+hl7rcv -b 127.0.0.1:2576 --directory .\oru-inbox
+```
+
+`hl7rcv` writes each message under its message type and names the file after MSH-10. That is how the
+control-id rules in this section were found: a `:` in the id made a real receiver answer `AR` because it
+could not create the file, and the sanitised id is what the peer echoes back in MSA-2.

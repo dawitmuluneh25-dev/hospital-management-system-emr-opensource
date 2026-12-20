@@ -106,6 +106,86 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
                     MessageLogProtocolOf(connectionString, "SMOKE-ADT-0001") == "HL7v2",
                     "Protocol=" + MessageLogProtocolOf(connectionString, "SMOKE-ADT-0001"));
 
+                // Phase 4, outbound: the EMR queues a result, hands it to the sender, and then keeps
+                // the delivery state that the sender reports back.
+                ResultDeliveryDto result = ResultFor("SMOKE-ORU-0001");
+                OutboxEnqueueResultDto queued = service.EnqueueResult(result, "RIS", RadiologyActor.Service("radiology-gateway"));
+                Check("result is queued for delivery", !queued.Duplicate && queued.State == RadiologyConstants.OutboxStatePending,
+                    "Duplicate=" + queued.Duplicate + ", State=" + queued.State);
+                Check("queued result gets a row", queued.OutboxId > 0, "OutboxId=" + queued.OutboxId);
+
+                OutboxEnqueueResultDto requeued = service.EnqueueResult(result, "RIS", RadiologyActor.Service("radiology-gateway"));
+                Check("re-signing the same version does not queue it twice",
+                    requeued.Duplicate && requeued.OutboxId == queued.OutboxId,
+                    "Duplicate=" + requeued.Duplicate + ", " + requeued.OutboxId + " vs " + queued.OutboxId);
+
+                IList<OutboxItemDto> due = service.ListOutbox(20, DateTime.UtcNow);
+                OutboxItemDto mine = due.FirstOrDefault(i => i.OutboxId == queued.OutboxId);
+                Check("queued result is due immediately", mine != null, "due=" + due.Count);
+                Check("outbox row carries its payload type", mine != null && mine.PayloadType == "ORU_R01",
+                    "PayloadType=" + (mine == null ? "(null)" : mine.PayloadType));
+                Check("outbox row payload states the report status",
+                    mine != null && (mine.PayloadJson ?? string.Empty).IndexOf("\"ReportStatus\":\"F\"", StringComparison.Ordinal) >= 0,
+                    "payload length=" + (mine == null || mine.PayloadJson == null ? 0 : mine.PayloadJson.Length));
+
+                if (mine != null)
+                {
+                    OutboxOutcomeResultDto retry = service.ReportOutboxOutcome(
+                        new OutboxOutcomeDto { OutboxId = mine.OutboxId, State = "RETRY", AckCode = "AE", Error = "OBR-4 unknown" },
+                        RadiologyActor.Service("radiology-gateway"));
+
+                    Check("a refused attempt leaves the row PENDING", retry.State == RadiologyConstants.OutboxStatePending,
+                        "State=" + retry.State);
+                    Check("a refused attempt is scheduled, not immediate", retry.NextAttemptOn > DateTime.UtcNow.AddSeconds(30),
+                        "NextAttemptOn=" + retry.NextAttemptOn);
+                    Check("the refusal reason is kept, with the peer code",
+                        RetryErrorOf(connectionString, mine.OutboxId) != null
+                        && RetryErrorOf(connectionString, mine.OutboxId).IndexOf("AE", StringComparison.Ordinal) >= 0,
+                        "LastError=" + RetryErrorOf(connectionString, mine.OutboxId));
+
+                    Check("a scheduled row is no longer due",
+                        service.ListOutbox(20, DateTime.UtcNow).All(i => i.OutboxId != mine.OutboxId),
+                        "still due");
+
+                    OutboxOutcomeResultDto dead = service.ReportOutboxOutcome(
+                        new OutboxOutcomeDto { OutboxId = mine.OutboxId, State = "DEAD_LETTER", AckCode = "AE", Error = "retries exhausted" },
+                        RadiologyActor.Service("radiology-gateway"));
+
+                    Check("exhausted retries dead-letter the row", dead.State == RadiologyConstants.OutboxStateDeadLettered,
+                        "State=" + dead.State);
+                    Check("a dead-lettered row has no next attempt", dead.NextAttemptOn == null,
+                        "NextAttemptOn=" + dead.NextAttemptOn);
+
+                    OutboxOutcomeResultDto replayed = service.RequeueOutbox(mine.OutboxId, RadiologyActor.User(1, "smoke-operator"));
+                    Check("an operator can replay a dead letter", replayed.State == RadiologyConstants.OutboxStatePending,
+                        "State=" + replayed.State);
+
+                    OutboxOutcomeResultDto sent = service.ReportOutboxOutcome(
+                        new OutboxOutcomeDto { OutboxId = mine.OutboxId, State = "SENT", AckCode = "AA" },
+                        RadiologyActor.Service("radiology-gateway"));
+                    Check("an acknowledged result is SENT", sent.State == RadiologyConstants.OutboxStateSent,
+                        "State=" + sent.State);
+
+                    OutboxOutcomeResultDto late = service.ReportOutboxOutcome(
+                        new OutboxOutcomeDto { OutboxId = mine.OutboxId, State = "RETRY", AckCode = "AE", Error = "late retry" },
+                        RadiologyActor.Service("radiology-gateway"));
+                    Check("a delivered result cannot be reopened by a late report",
+                        late.State == RadiologyConstants.OutboxStateSent,
+                        "State=" + late.State);
+
+                    bool refused = false;
+                    try
+                    {
+                        service.RequeueOutbox(mine.OutboxId, RadiologyActor.User(1, "smoke-operator"));
+                    }
+                    catch (RadiologyIntegrationValidationException)
+                    {
+                        refused = true;
+                    }
+
+                    Check("a delivered result cannot be replayed", refused, "requeue did not refuse");
+                }
+
                 IntegrationHealthDto health = service.GetHealth();
                 Check("health reports a reachable database", health.DatabaseReachable, string.Join("; ", health.Notes));
                 Check("health counts the indexed studies", health.StudyCount >= 2, "StudyCount=" + health.StudyCount);
@@ -220,6 +300,61 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
             }
         }
 
+        /// <summary>
+        /// An ORU^R01 payload as the EMR would queue it: plain values, a final status, one observation.
+        /// </summary>
+        private static ResultDeliveryDto ResultFor(string accession)
+        {
+            return new ResultDeliveryDto
+            {
+                AccessionNumber = accession,
+                StudyInstanceUID = "9.9.9.8",
+                PatientId = "P-SMOKE-1",
+                PatientIdIssuer = "SMOKE",
+                PatientFamilyName = "Doe",
+                PatientGivenName = "Jane",
+                BirthDate = "19800101",
+                Sex = "F",
+                OrderingProviderFamilyName = "Smith",
+                OrderingProviderGivenName = "Alan",
+                ProcedureCode = "CT",
+                ProcedureName = "CT Abdomen",
+                ObservationDateTime = new DateTime(2026, 12, 20, 12, 0, 0, DateTimeKind.Utc),
+                ReportStatus = "F",
+                SignedOn = new DateTime(2026, 12, 20, 21, 45, 0, DateTimeKind.Utc),
+                PerformerFamilyName = "Rao",
+                PerformerGivenName = "Meera",
+                Observations = new List<ResultObservationDto>
+                {
+                    new ResultObservationDto
+                    {
+                        Identifier = "IMPRESSION",
+                        Text = "Impression",
+                        ValueType = "TX",
+                        Value = "No acute abnormality."
+                    }
+                }
+            };
+        }
+
+        /// <summary>Reads back the stored failure text, to prove the reason reached the row.</summary>
+        private static string RetryErrorOf(string connectionString, long outboxId)
+        {
+            using (SqlConnection connection = new SqlConnection(connectionString))
+            {
+                connection.Open();
+
+                using (SqlCommand command = new SqlCommand(
+                    "SELECT LastError FROM dbo.RAD_INT_Outbox WHERE OutboxId = @outboxId",
+                    connection))
+                {
+                    command.Parameters.AddWithValue("@outboxId", outboxId);
+                    object value = command.ExecuteScalar();
+                    return value == null || value == DBNull.Value ? null : Convert.ToString(value);
+                }
+            }
+        }
+
         private static StudyRegistrationDto MatchedStudy(int seriesCount = 1)
         {
             return new StudyRegistrationDto
@@ -295,6 +430,7 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
                 "DELETE FROM dbo.RAD_INT_UnmatchedStudy WHERE StudyInstanceUID LIKE '9.9.9.%';" +
                 "DELETE FROM dbo.RAD_INT_Study WHERE StudyInstanceUID LIKE '9.9.9.%';" +
                 "DELETE FROM dbo.RAD_INT_MessageLog WHERE ControlId LIKE 'SMOKE-ADT-%';" +
+                "DELETE FROM dbo.RAD_INT_Outbox WHERE IdempotencyKey LIKE '%SMOKE-ORU%';" +
                 "UPDATE dbo.CORE_CFG_Parameters SET ParameterValue = '0' WHERE ParameterGroupName = 'Radiology';");
         }
 

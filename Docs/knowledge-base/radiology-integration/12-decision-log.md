@@ -59,9 +59,24 @@ Three records worth keeping with the signatures:
 
 ## 2. Decisions still open
 
-**None.** All eight Phase 0 decisions were signed on 2026-12-20 (D7 dated 2026-12-30, D8 dated
+**None of the Phase 0 set.** All eight were signed on 2026-12-20 (D7 dated 2026-12-30, D8 dated
 2026-12-21) — see §1.1. D2 was the last, settled as **dcm4chee Arc 5.29.2**, DICOMweb plus DIMSE,
 on-premise.
+
+### 2.0 Two questions the code deliberately refuses to answer
+
+These are not Phase 0 decisions and no one has signed them. They are recorded here because the build now
+stops at each one, and a reader who finds "no open decisions" would reasonably assume otherwise.
+
+| # | Question | What the code does meanwhile | Where it stops |
+|---|---|---|---|
+| **Q1** | **Demographic authority**: when an `ADT^A08` arrives, is the HIS or the EMR the authority for a patient's name, date of birth and sex? | Records the message and what the sender *claimed*, in `RAD_INT_MessageLog`. Writes nothing to `PAT_Patient` | `RadiologyIntegrationService.RecordAdt` says so in its own response, not only in a log |
+| **Q2** | **Report-status ownership**: who may set a report to final — the EMR's signing flow, or the RIS that reported it? | `EnqueueResult` takes a status as an input and forwards it. `Hl7OruBuilder` refuses a status it does not recognise and never defaults to `F` | `Hl7OruBuilder.NormaliseStatus` |
+
+Both are clinical-record questions rather than interface ones, which is why they are not answered by an
+implementation choice. Q1 blocked the write half of ADT (§8.7); Q2 does not block outbound delivery (§8.9)
+because the sender can transmit a status it was given, but it does block **inbound** `ORU` → report rows,
+where somebody has to decide whether an external report may overwrite a signed one.
 
 Two consequences worth stating, because "D2 is signed" is not the same as "D2 is verifiable":
 

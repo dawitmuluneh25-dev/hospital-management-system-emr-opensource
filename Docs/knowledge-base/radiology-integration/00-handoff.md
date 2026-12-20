@@ -563,6 +563,63 @@ between them is a stand-in until the EMR is hosted.
 Unhandled types are marked `IGNORED` with the message type, not retried forever — that is what ORU will
 do until a report path exists.
 
+### 8.9 Outbound result delivery: ORU^R01 to the RIS (2026-12-20)
+
+The sending half of Phase 4. The EMR queues a result in `RAD_INT_Outbox`, the gateway renders it as
+`ORU^R01` and delivers it over MLLP, then reports to the EMR what the peer actually said.
+
+The seam is the same shape as the ADT path, in the opposite direction: the EMR hands over a
+`ResultDeliveryDto` — not HL7 — and the gateway is the only component that knows segments. A retry
+therefore re-renders the same result into the same message, and the rendering is unit-testable without a
+database.
+
+| Piece | Where | Role |
+|---|---|---|
+| `ResultDeliveryDtos.cs` | contracts | The result, the outbox row, the outcome. Plain name components: escaping is the renderer's job |
+| `Hl7Escape`, `Hl7SegmentBuilder` | gateway | One-pass escaping; fields set by number so `OBX-2`/`OBX-5` cannot drift |
+| `Hl7OruBuilder` | gateway | MSH/PID/ORC/OBR/OBX*/NTE*; no invented `PV1`; refuses an unknown report status rather than defaulting to `F` |
+| `MllpClient` | gateway | One connection per message, TLS-capable, `AA` for *this* control id is the only delivery |
+| `ResultDeliveryService` | gateway | Polls the outbox, sends, reports `SENT`/`RETRY`/`DEAD_LETTER` |
+| `EnqueueResult` + 4 endpoints | EMR | Queue, list due, record outcome, replay a dead letter. `RAD_INT_005` seeds the flag |
+
+**Who owns what.** The EMR owns the delivery state of record — attempts, `NextAttemptOn`, the final
+verdict — because an operator has to see the queue whether or not the gateway is running, and because a
+restarted gateway must resume the attempt count rather than grant a fresh set of retries. The gateway
+owns rendering and transport, and reports verdicts; it never writes clinical state.
+
+**Report status is an input, not a decision.** The caller states `F`, `P` or `C`; nothing in this path
+decides that a report is final. That is the still-unsigned question about report-status ownership, and
+the sender deliberately cannot answer it.
+
+| Check | What ran | Result |
+|---|---|---|
+| Full chain | stub EMR outbox → gateway → `hl7rcv` 5.35.2 | health `sent=1`, `failures=0`, `lastSuccessUtc` set, `lastError` null |
+| What the peer received | `hl7rcv` store directory | `ORU^R01/ORU_R01-RAD-00000042-…-F-20261220214500`, 488 bytes |
+| Message shape | stored message | `PID-3 P-1001^^^DANPHE^MR`, `OBR-25 F`, `OBX-11 F`, `OBX-14` timestamp, `NTE-3` note — every field at its numbered position |
+| Escaping | report body containing `|` and `^` | arrived as `No acute abnormality. \F\ within \S\ limits.`, and the fields after it did not shift |
+| Outcome reported | stub log | `POST /api/Integration/Radiology/outbox/42/outcome` with `{"OutboxId":42,"State":"SENT","AckCode":"AA","Error":null}` |
+
+**Two defects the third-party peer found, both fixed in this commit:**
+
+1. **A `:` in MSH-10 made the receiver reject a valid message.** `hl7rcv` stores each message in a file
+   named after its control id; a colon is illegal in a Windows path, so it answered `AR`. Control ids are
+   now sanitised for path characters as well as HL7 separators.
+2. **The acknowledgement was disbelieved after sanitisation.** The peer echoes the id it received — the
+   sanitised one — while the sender compared it against the raw key, so a delivered result was reported as
+   *not* delivered and would have been retried. Sanitisation now happens once, and the same value is used
+   for the header and the check. A regression test covers it.
+
+Neither was reachable from the gateway's own tests: my fixtures used keys that needed no sanitisation, and
+a symmetric test double cannot fail the way a real receiver does. This is the argument for the third-party
+peer, not a footnote to it.
+
+Suite 167/167 (39 new). EMR harness 50/50 against real SQL (17 new, up from 33).
+
+Honest limits, unchanged in kind from §8.8: the seam used a stand-in for the EMR's HTTP endpoints, because
+hosting the net461 application needs IIS; the EMR side of the same contract is proven separately against
+real SQL. The MLLP half is genuine third-party evidence. TLS is implemented but was exercised only in
+cleartext on loopback — no certificate path has been run against a peer yet.
+
 ---
 
 ## 9. Integration prerequisites

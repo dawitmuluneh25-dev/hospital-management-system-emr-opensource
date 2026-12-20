@@ -16,9 +16,8 @@ namespace DanpheEMR.RadiologyIntegration
     /// </para>
     /// <para>
     /// Out of scope here, by phase: study forwarding and reconciliation (Phase 2), viewer tokens
-    /// and QIDO/WADO (Phase 3), HL7 inbound (Phase 4), order/worklist ownership (Phase 5), SLA and
-    /// notifications (Phase 6). Do not add them to this interface early — each brings its own
-    /// failure contract.
+    /// and QIDO/WADO (Phase 3), order/worklist ownership (Phase 5), SLA and notifications
+    /// (Phase 6). Do not add them to this interface early — each brings its own failure contract.
     /// </para>
     /// </remarks>
     public interface IRadiologyIntegrationService
@@ -114,6 +113,44 @@ namespace DanpheEMR.RadiologyIntegration
         /// <param name="message">The message as the gateway read it.</param>
         /// <param name="actor">Machine caller, or the operator replaying it.</param>
         AdtResultDto RecordAdt(AdtMessageDto message, RadiologyActor actor);
+
+        /// <summary>
+        /// Queues a result for delivery to the RIS/HIS, idempotently per report version.
+        /// </summary>
+        /// <remarks>
+        /// The caller states the report status; this method does not decide it. Re-signing the same
+        /// version produces the same idempotency key, so it cannot send the same result twice; a
+        /// corrected or amended report carries a different key and is delivered as its own message.
+        /// </remarks>
+        /// <param name="result">The result to deliver.</param>
+        /// <param name="destination">Logical destination, for example <c>RIS</c>.</param>
+        /// <param name="actor">Caller identity, for the audit trail.</param>
+        OutboxEnqueueResultDto EnqueueResult(ResultDeliveryDto result, string destination, RadiologyActor actor);
+
+        /// <summary>
+        /// Rows that are due for delivery, oldest first. Read-only; the gateway claims nothing
+        /// exclusively because a stale claim is harder to recover than a duplicate attempt.
+        /// </summary>
+        /// <param name="take">Maximum rows; clamped to 1..100.</param>
+        /// <param name="nowUtc">Current UTC time, injected so "due" is testable.</param>
+        IList<OutboxItemDto> ListOutbox(int take, DateTime nowUtc);
+
+        /// <summary>
+        /// Records what the gateway did with one row: delivered, worth another attempt, or out of
+        /// retries. The EMR owns the retry schedule, so one place decides when a row is due next.
+        /// </summary>
+        /// <param name="outcome">The verdict, as reported by the sender.</param>
+        /// <param name="actor">Caller identity, for the audit trail.</param>
+        OutboxOutcomeResultDto ReportOutboxOutcome(OutboxOutcomeDto outcome, RadiologyActor actor);
+
+        /// <summary>
+        /// Puts a dead-lettered row back in the queue with its attempt count reset. Deliberately
+        /// refuses rows that were already delivered: resending a final result is a clinical event,
+        /// not an operator convenience.
+        /// </summary>
+        /// <param name="outboxId">Row in <c>RAD_INT_Outbox</c>.</param>
+        /// <param name="actor">Operator performing the replay.</param>
+        OutboxOutcomeResultDto RequeueOutbox(long outboxId, RadiologyActor actor);
 
         /// <summary>
         /// Connectivity and backlog summary for the admin screen and the gateway probe. Never

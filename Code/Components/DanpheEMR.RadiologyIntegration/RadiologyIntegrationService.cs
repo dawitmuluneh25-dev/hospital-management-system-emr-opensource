@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Linq;
 using DanpheEMR.Contracts.Radiology;
 using DanpheEMR.RadiologyIntegration.Entities;
+using Newtonsoft.Json;
 
 namespace DanpheEMR.RadiologyIntegration
 {
@@ -40,6 +41,15 @@ namespace DanpheEMR.RadiologyIntegration
         private const string MessageProtocolHl7 = "HL7v2";
         private const string MessageStatusReceived = "RECEIVED";
         private const string MessageStatusFailed = "FAILED";
+
+        // Outbox vocabulary. The verdicts are the gateway's report of what the peer did; the states
+        // are what the row stores afterwards. They are deliberately not the same set: RETRY stores
+        // as PENDING, because "retry" is an instruction and "pending" is a state.
+        private const string PayloadTypeOruR01 = "ORU_R01";
+        private const string DefaultDestination = "RIS";
+        private const string VerdictSent = "SENT";
+        private const string VerdictRetry = "RETRY";
+        private const string VerdictDeadLetter = "DEAD_LETTER";
 
         private readonly string _connectionString;
         private readonly bool _auditEnabled;
@@ -509,6 +519,320 @@ namespace DanpheEMR.RadiologyIntegration
         }
 
         /// <inheritdoc />
+        public OutboxEnqueueResultDto EnqueueResult(ResultDeliveryDto result, string destination, RadiologyActor actor)
+        {
+            if (result == null)
+            {
+                throw new RadiologyIntegrationValidationException("A result payload is required.");
+            }
+
+            string studyUid = (result.StudyInstanceUID ?? string.Empty).Trim();
+            if (!RadiologyConstants.IsPlausibleStudyInstanceUid(studyUid))
+            {
+                throw new RadiologyIntegrationValidationException(
+                    "StudyInstanceUID is missing or is not a valid DICOM UID (digits and dots, max 64 characters).");
+            }
+
+            string accession = (result.AccessionNumber ?? string.Empty).Trim();
+            if (accession.Length == 0)
+            {
+                // Without an accession the RIS cannot tie the result to its order, so the message
+                // would be delivered and then discarded at the far end - worse than refusing it here.
+                throw new RadiologyIntegrationValidationException(
+                    "AccessionNumber is required: it is the join key with the order.");
+            }
+
+            string status = NormaliseReportStatus(result.ReportStatus);
+            if (status == null)
+            {
+                throw new RadiologyIntegrationValidationException(
+                    "ReportStatus must be F (final), P (preliminary) or C (corrected); found '" +
+                    (result.ReportStatus ?? "null") + "'.");
+            }
+
+            // Stored normalised so the same report version always produces the same key.
+            result.ReportStatus = status;
+
+            string destinationName = string.IsNullOrWhiteSpace(destination)
+                ? DefaultDestination
+                : destination.Trim();
+
+            string key = BuildResultIdempotencyKey(accession, studyUid, status, result.SignedOn);
+
+            actor = actor ?? RadiologyActor.System();
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                using (DbContextTransaction tx = db.Database.BeginTransaction())
+                {
+                    try
+                    {
+                        EnsureEnabled(db, RadiologyFlagKeys.ResultDelivery);
+
+                        RadiologyIntegrationOutbox existing = db.Outbox
+                            .FirstOrDefault(o => o.IdempotencyKey == key);
+
+                        if (existing != null)
+                        {
+                            tx.Commit();
+
+                            return new OutboxEnqueueResultDto
+                            {
+                                OutboxId = existing.OutboxId,
+                                Duplicate = true,
+                                State = existing.State,
+                                Message = "A row for this report version is already queued (" + existing.State +
+                                          "); nothing new was written. Key: " + key
+                            };
+                        }
+
+                        DateTime now = DateTime.UtcNow;
+
+                        RadiologyIntegrationOutbox row = new RadiologyIntegrationOutbox
+                        {
+                            Destination = Trim(destinationName, 128),
+                            PayloadType = PayloadTypeOruR01,
+                            // The queue's own working copy. It holds report text and demographics but
+                            // never pixels, and it is the row's payload rather than a copy of a
+                            // received message - the "reference, never the body" rule in §9.3 is
+                            // about logging traffic, not about the work a queue is carrying.
+                            PayloadJson = JsonConvert.SerializeObject(result),
+                            IdempotencyKey = key,
+                            NextAttemptOn = now,
+                            AttemptCount = 0,
+                            State = RadiologyConstants.OutboxStatePending,
+                            CreatedBy = actor.Id,
+                            CreatedOn = now
+                        };
+
+                        ApplyAuditActor(db, actor);
+
+                        db.Outbox.Add(row);
+                        db.SaveChanges();
+
+                        tx.Commit();
+
+                        return new OutboxEnqueueResultDto
+                        {
+                            OutboxId = row.OutboxId,
+                            Duplicate = false,
+                            State = row.State,
+                            Message = "Queued " + PayloadTypeOruR01 + " for " + row.Destination +
+                                      " (status " + status + "). Key: " + key
+                        };
+                    }
+                    catch
+                    {
+                        tx.Rollback();
+                        throw;
+                    }
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public IList<OutboxItemDto> ListOutbox(int take, DateTime nowUtc)
+        {
+            int pageSize = take < 1 ? 20 : (take > 100 ? 100 : take);
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                EnsureEnabled(db, RadiologyFlagKeys.ResultDelivery);
+
+                // SENDING is claimable on purpose. There is no exclusive claim here, so a row left
+                // mid-flight by a process that was killed would otherwise sit unresolved forever;
+                // a duplicate attempt is the cheaper failure, and the receiver dedupes on the key.
+                return db.Outbox
+                    .AsNoTracking()
+                    .Where(o => (o.State == RadiologyConstants.OutboxStatePending
+                                 || o.State == RadiologyConstants.OutboxStateSending)
+                                && o.NextAttemptOn <= nowUtc)
+                    .OrderBy(o => o.NextAttemptOn)
+                    .ThenBy(o => o.OutboxId)
+                    .Take(pageSize)
+                    .ToList()
+                    .Select(ToOutboxItemDto)
+                    .ToList();
+            }
+        }
+
+        /// <inheritdoc />
+        public OutboxOutcomeResultDto ReportOutboxOutcome(OutboxOutcomeDto outcome, RadiologyActor actor)
+        {
+            if (outcome == null)
+            {
+                throw new RadiologyIntegrationValidationException("An outcome is required.");
+            }
+
+            if (outcome.OutboxId <= 0)
+            {
+                throw new RadiologyIntegrationValidationException("OutboxId must be a positive row id.");
+            }
+
+            string verdict = (outcome.State ?? string.Empty).Trim().ToUpperInvariant();
+            if (verdict != VerdictSent && verdict != VerdictRetry && verdict != VerdictDeadLetter)
+            {
+                throw new RadiologyIntegrationValidationException(
+                    "State must be SENT, RETRY or DEAD_LETTER; found '" + (outcome.State ?? "null") + "'.");
+            }
+
+            actor = actor ?? RadiologyActor.System();
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                using (DbContextTransaction tx = db.Database.BeginTransaction())
+                {
+                    try
+                    {
+                        EnsureEnabled(db, RadiologyFlagKeys.ResultDelivery);
+
+                        RadiologyIntegrationOutbox row = db.Outbox
+                            .FirstOrDefault(o => o.OutboxId == outcome.OutboxId);
+
+                        if (row == null)
+                        {
+                            throw new RadiologyIntegrationValidationException(
+                                "Outbox row " + outcome.OutboxId + " does not exist.");
+                        }
+
+                        // Delivered is terminal. A duplicate or late report must not resurrect the
+                        // row and send a final result a second time.
+                        if (row.State == RadiologyConstants.OutboxStateSent)
+                        {
+                            tx.Commit();
+
+                            return new OutboxOutcomeResultDto
+                            {
+                                OutboxId = row.OutboxId,
+                                State = row.State,
+                                AttemptCount = row.AttemptCount,
+                                NextAttemptOn = null,
+                                Message = "Row " + row.OutboxId +
+                                          " is already SENT; the reported outcome was ignored."
+                            };
+                        }
+
+                        DateTime now = DateTime.UtcNow;
+
+                        row.AttemptCount = row.AttemptCount + 1;
+                        row.ModifiedBy = actor.Id;
+                        row.ModifiedOn = now;
+
+                        if (verdict == VerdictSent)
+                        {
+                            row.State = RadiologyConstants.OutboxStateSent;
+                            row.LastError = null;
+                        }
+                        else if (verdict == VerdictRetry)
+                        {
+                            row.State = RadiologyConstants.OutboxStatePending;
+                            row.LastError = Trim(DescribeFailure(outcome), 1024);
+                            row.NextAttemptOn = NextAttemptAfter(now, row.AttemptCount);
+                        }
+                        else
+                        {
+                            row.State = RadiologyConstants.OutboxStateDeadLettered;
+                            row.LastError = Trim(DescribeFailure(outcome), 1024);
+                            row.NextAttemptOn = now;
+                        }
+
+                        db.SaveChanges();
+                        tx.Commit();
+
+                        bool terminal = row.State == RadiologyConstants.OutboxStateSent
+                                        || row.State == RadiologyConstants.OutboxStateDeadLettered;
+
+                        return new OutboxOutcomeResultDto
+                        {
+                            OutboxId = row.OutboxId,
+                            State = row.State,
+                            AttemptCount = row.AttemptCount,
+                            NextAttemptOn = terminal ? (DateTime?)null : row.NextAttemptOn,
+                            Message = verdict == VerdictSent
+                                ? "Row " + row.OutboxId + " marked SENT after " + row.AttemptCount + " attempt(s)."
+                                : verdict == VerdictRetry
+                                    ? "Row " + row.OutboxId + " left PENDING; next attempt at " +
+                                      row.NextAttemptOn.ToString("u", CultureInfo.InvariantCulture) + "."
+                                    : "Row " + row.OutboxId + " dead-lettered after " + row.AttemptCount +
+                                      " attempt(s); it needs an operator."
+                        };
+                    }
+                    catch
+                    {
+                        tx.Rollback();
+                        throw;
+                    }
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public OutboxOutcomeResultDto RequeueOutbox(long outboxId, RadiologyActor actor)
+        {
+            if (outboxId <= 0)
+            {
+                throw new RadiologyIntegrationValidationException("OutboxId must be a positive row id.");
+            }
+
+            actor = actor ?? RadiologyActor.System();
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                using (DbContextTransaction tx = db.Database.BeginTransaction())
+                {
+                    try
+                    {
+                        EnsureEnabled(db, RadiologyFlagKeys.ResultDelivery);
+
+                        RadiologyIntegrationOutbox row = db.Outbox
+                            .FirstOrDefault(o => o.OutboxId == outboxId);
+
+                        if (row == null)
+                        {
+                            throw new RadiologyIntegrationValidationException(
+                                "Outbox row " + outboxId + " does not exist.");
+                        }
+
+                        if (row.State != RadiologyConstants.OutboxStateDeadLettered)
+                        {
+                            // SENT is terminal (resending a final result is a clinical event), and a
+                            // PENDING row is already queued - replaying it would only duplicate work.
+                            throw new RadiologyIntegrationValidationException(
+                                "Row " + outboxId + " is " + row.State +
+                                "; only a DEAD_LETTER row can be replayed.");
+                        }
+
+                        DateTime now = DateTime.UtcNow;
+
+                        row.State = RadiologyConstants.OutboxStatePending;
+                        row.AttemptCount = 0;
+                        row.LastError = null;
+                        row.NextAttemptOn = now;
+                        row.ModifiedBy = actor.Id;
+                        row.ModifiedOn = now;
+
+                        db.SaveChanges();
+                        tx.Commit();
+
+                        return new OutboxOutcomeResultDto
+                        {
+                            OutboxId = row.OutboxId,
+                            State = row.State,
+                            AttemptCount = row.AttemptCount,
+                            NextAttemptOn = row.NextAttemptOn,
+                            Message = "Row " + row.OutboxId + " replayed by " + actor.Name + "."
+                        };
+                    }
+                    catch
+                    {
+                        tx.Rollback();
+                        throw;
+                    }
+                }
+            }
+        }
+
+        /// <inheritdoc />
         public IntegrationHealthDto GetHealth()
         {
             IntegrationHealthDto health = new IntegrationHealthDto
@@ -897,6 +1221,91 @@ namespace DanpheEMR.RadiologyIntegration
                 Reason = row.Reason,
                 ReceivedOn = row.ReceivedOn,
                 ResolvedStudyIndexId = row.ResolvedStudyIndexId
+            };
+        }
+
+        /// <summary>
+        /// Maps a report status to the three HL7 codes this interface accepts, or null when it cannot.
+        /// </summary>
+        /// <remarks>
+        /// Refusing an unknown status is the point: HL7 has <c>F</c>, <c>P</c>, <c>C</c> and a few
+        /// partial-result codes, and guessing which one a caller meant would put a status on a result
+        /// that nobody asserted.
+        /// </remarks>
+        private static string NormaliseReportStatus(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return null;
+            }
+
+            string trimmed = value.Trim().ToUpperInvariant();
+            return trimmed == "F" || trimmed == "P" || trimmed == "C" ? trimmed : null;
+        }
+
+        /// <summary>
+        /// Builds the dedupe key for one report version: accession, study, status and signature time.
+        /// </summary>
+        /// <remarks>
+        /// A re-sign of the same version produces the same key and is not sent twice; an amendment
+        /// carries a new signature time and becomes its own message, which is what a corrected result
+        /// has to be.
+        /// </remarks>
+        private static string BuildResultIdempotencyKey(
+            string accession,
+            string studyUid,
+            string status,
+            DateTime? signedOn)
+        {
+            string signature = signedOn.HasValue
+                ? signedOn.Value.ToUniversalTime().ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture)
+                : "UNSIGNED";
+
+            return "ORU_R01-" + accession + "-" + studyUid + "-" + status + "-" + signature;
+        }
+
+        /// <summary>
+        /// When a row that failed its <paramref name="attemptCount"/>-th attempt becomes due again.
+        /// </summary>
+        /// <remarks>
+        /// The plan's ladder is 1 minute doubling to an hour. It is capped at an hour rather than a
+        /// day because a result a day late has no clinical value: parking it as DEAD_LETTER, where an
+        /// operator sees it, is more honest than retrying quietly until it is irrelevant.
+        /// </remarks>
+        private static DateTime NextAttemptAfter(DateTime nowUtc, int attemptCount)
+        {
+            int exponent = attemptCount < 1 ? 0 : Math.Min(6, attemptCount - 1);
+            int minutes = Math.Min(60, 1 << exponent);
+            return nowUtc.AddMinutes(minutes);
+        }
+
+        /// <summary>
+        /// Failure text for the operator: the peer's code and our reason, never patient data.
+        /// </summary>
+        private static string DescribeFailure(OutboxOutcomeDto outcome)
+        {
+            string error = (outcome.Error ?? string.Empty).Trim();
+            string ack = (outcome.AckCode ?? string.Empty).Trim();
+
+            if (ack.Length == 0)
+            {
+                return error.Length == 0 ? "No reason was reported." : error;
+            }
+
+            return error.Length == 0 ? "ACK " + ack : "ACK " + ack + ": " + error;
+        }
+
+        private static OutboxItemDto ToOutboxItemDto(RadiologyIntegrationOutbox row)
+        {
+            return new OutboxItemDto
+            {
+                OutboxId = row.OutboxId,
+                Destination = row.Destination,
+                PayloadType = row.PayloadType,
+                PayloadJson = row.PayloadJson,
+                IdempotencyKey = row.IdempotencyKey,
+                AttemptCount = row.AttemptCount,
+                NextAttemptOn = row.NextAttemptOn
             };
         }
 

@@ -23,6 +23,10 @@
   <ItemGroup>
     <PackageReference Include="EntityFramework" Version="6.2.0" />
     <PackageReference Include="Audit.EntityFramework" Version="14.0.2" />
+    <!-- Explicit, not transitive: the outbox serialises its payload with it, and an implicit
+         version that Audit happens to pull would be a build that changes under us. 13.0.1 matches
+         what DanpheEMR itself references, so the solution unifies instead of downgrading. -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.1" />
   </ItemGroup>
 
   <ItemGroup>

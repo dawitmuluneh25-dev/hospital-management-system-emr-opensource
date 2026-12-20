@@ -44,6 +44,14 @@ namespace DanpheEMR.Contracts.Radiology
         /// </summary>
         public const string AdtUpdates = "Radiology.Integration.AdtUpdates";
 
+        /// <summary>
+        /// Outbound result delivery: reading the outbox and reporting what happened to each row.
+        /// Separate from <see cref="AdtUpdates"/> because the two directions fail differently - an
+        /// inbound feed that is refused costs an acknowledgement, an outbound one that is refused
+        /// leaves a result undelivered while the report already reads as final in the EMR.
+        /// </summary>
+        public const string ResultDelivery = "Radiology.Integration.ResultDelivery";
+
         /// <summary>Every flag key declared here, for diagnostics and the admin health screen.</summary>
         public static readonly string[] All =
         {
@@ -53,7 +61,8 @@ namespace DanpheEMR.Contracts.Radiology
             UnmatchedQueue,
             WorkflowState,
             ViewerToken,
-            AdtUpdates
+            AdtUpdates,
+            ResultDelivery
         };
     }
 }

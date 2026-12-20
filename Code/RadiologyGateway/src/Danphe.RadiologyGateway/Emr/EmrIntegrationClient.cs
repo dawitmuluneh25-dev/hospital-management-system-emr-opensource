@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -120,6 +121,44 @@ public sealed class EmrIntegrationClient
 
         using HttpResponseMessage response = await SendAsync(request, correlationId, cancellationToken).ConfigureAwait(false);
         return await ReadEnvelopeAsync<AdtResultDto>(response, correlationId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Reads outbox rows that are due for delivery, oldest first.
+    /// </summary>
+    /// <param name="take">Maximum rows; the EMR clamps it to 1..100.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public Task<IList<OutboxItemDto>> ListOutboxAsync(int take, CancellationToken cancellationToken = default)
+    {
+        string path = FormattableString.Invariant($"{_options.Emr.OutboxPath.TrimEnd('/')}?take={take}");
+        return GetAsync<IList<OutboxItemDto>>(path, cancellationToken);
+    }
+
+    /// <summary>
+    /// Reports what the sender did with one outbox row. The EMR owns the retry schedule, so this
+    /// sends a verdict and reads back the state it stored.
+    /// </summary>
+    /// <param name="outcome">The verdict: SENT, RETRY or DEAD_LETTER.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public async Task<OutboxOutcomeResultDto> ReportOutboxOutcomeAsync(
+        OutboxOutcomeDto outcome,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(outcome);
+
+        string path = _options.Emr.OutboxPath.TrimEnd('/') + "/" +
+                      outcome.OutboxId.ToString(CultureInfo.InvariantCulture) + "/outcome";
+
+        // The row id is the natural correlation id here: an operator investigating one result can find
+        // the enqueue and the outcome by the same token.
+        string correlationId = "outbox-" + outcome.OutboxId.ToString(CultureInfo.InvariantCulture);
+
+        using HttpRequestMessage request = CreateRequest(HttpMethod.Post, path, correlationId);
+        request.Content = JsonContent.Create(outcome, options: JsonOptions);
+
+        using HttpResponseMessage response = await SendAsync(request, correlationId, cancellationToken).ConfigureAwait(false);
+        return await ReadEnvelopeAsync<OutboxOutcomeResultDto>(response, correlationId, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)

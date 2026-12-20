@@ -78,6 +78,65 @@ namespace DanpheEMR.Controllers.RadiologyIntegration
             return Execute(() => _service.RecordAdt(message, CurrentActor), "RecordAdt");
         }
 
+        /// <summary>
+        /// Queues a result for delivery to the RIS/HIS. Idempotent per report version.
+        /// </summary>
+        /// <param name="result">The result to deliver.</param>
+        /// <param name="destination">Logical destination; defaults to <c>RIS</c>.</param>
+        /// <remarks>
+        /// This is the producer half of outbound HL7: it writes a row and returns. Nothing is sent from
+        /// inside the request, because a signing transaction must not wait on a network round trip.
+        /// The report status is whatever the caller asserts — this endpoint does not decide that a
+        /// report is final.
+        /// </remarks>
+        [HttpPost("outbox")]
+        [ServiceIdentity(RequiredScopes = new[] { RadiologyScopes.IntegrationWrite })]
+        public IActionResult EnqueueResult([FromBody] ResultDeliveryDto result, [FromQuery] string destination = null)
+        {
+            return Execute(() => _service.EnqueueResult(result, destination, CurrentActor), "EnqueueResult");
+        }
+
+        /// <summary>
+        /// Lists outbox rows that are due for delivery, oldest first.
+        /// </summary>
+        /// <param name="take">Maximum rows; clamped to 1..100.</param>
+        [HttpGet("outbox")]
+        [ServiceIdentity(RequiredScopes = new[] { RadiologyScopes.IntegrationRead })]
+        public IActionResult ListOutbox([FromQuery] int take = 20)
+        {
+            return Execute(() => _service.ListOutbox(take, DateTime.UtcNow), "ListOutbox");
+        }
+
+        /// <summary>
+        /// Records what the sender did with one row: delivered, worth another attempt, or out of retries.
+        /// </summary>
+        /// <param name="outboxId">Row in <c>RAD_INT_Outbox</c>, taken from the route.</param>
+        /// <param name="outcome">The verdict.</param>
+        [HttpPost("outbox/{outboxId:long}/outcome")]
+        [ServiceIdentity(RequiredScopes = new[] { RadiologyScopes.IntegrationWrite })]
+        public IActionResult ReportOutboxOutcome(long outboxId, [FromBody] OutboxOutcomeDto outcome)
+        {
+            if (outcome != null)
+            {
+                // The route is authoritative: a body that disagrees with the path is a bug in the
+                // caller, and silently preferring either one would hide it.
+                outcome.OutboxId = outboxId;
+            }
+
+            return Execute(() => _service.ReportOutboxOutcome(outcome, CurrentActor), "ReportOutboxOutcome");
+        }
+
+        /// <summary>
+        /// Replays a dead-lettered row. Refuses rows that were already delivered or are still pending.
+        /// </summary>
+        /// <param name="outboxId">Row in <c>RAD_INT_Outbox</c>.</param>
+        [HttpPost("outbox/{outboxId:long}/requeue")]
+        [ServiceIdentity(RequiredScopes = new[] { RadiologyScopes.IntegrationWrite })]
+        public IActionResult RequeueOutbox(long outboxId)
+        {
+            return Execute(() => _service.RequeueOutbox(outboxId, CurrentActor), "RequeueOutbox");
+        }
+
         /// <summary>Reads one index row by study UID.</summary>
         /// <param name="studyInstanceUid">DICOM (0020,000D).</param>
         [HttpGet("studies/{studyInstanceUid}")]

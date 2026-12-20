@@ -42,6 +42,9 @@ public sealed class GatewayOptions
     /// <summary>Inbound HL7 v2 listener (MLLP). Disabled by default.</summary>
     public Hl7Options Hl7 { get; set; } = new();
 
+    /// <summary>Outbound HL7 v2 result delivery (MLLP). Disabled by default.</summary>
+    public Hl7OutboundOptions Hl7Outbound { get; set; } = new();
+
     /// <summary>
     /// Returns human-readable configuration problems. An empty list means the gateway can start
     /// and authenticate; anything else is reported on <c>/health</c> and logged at startup.
@@ -131,6 +134,10 @@ public sealed class GatewayOptions
         // access-control story, so an off-host bind without TLS is refused rather than warned about.
         problems.AddRange(Hl7.Validate());
 
+        // The sending half has its own rules: a cleartext peer off the loopback is refused, because a
+        // result message carries the patient's name, date of birth and report text.
+        problems.AddRange(Hl7Outbound.Validate());
+
         if (Reconciliation.Enabled && !Pacs.Enabled)
         {
             problems.Add("Gateway:Reconciliation requires Gateway:Pacs to be enabled: it queries the archive through the same endpoint.");
@@ -186,6 +193,9 @@ public sealed class GatewayOptions
 
         /// <summary>Relative path of the ADT recording endpoint (Phase 4).</summary>
         public string AdtPath { get; set; } = "api/Integration/Radiology/adt";
+
+        /// <summary>Relative path of the outbox endpoints (Phase 4, result delivery).</summary>
+        public string OutboxPath { get; set; } = "api/Integration/Radiology/outbox";
     }
 
     /// <summary>Listener for <c>/health</c> and <c>/metrics</c>; ops-only, never public.</summary>

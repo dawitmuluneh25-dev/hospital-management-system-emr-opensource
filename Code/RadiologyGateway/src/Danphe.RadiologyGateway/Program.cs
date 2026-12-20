@@ -80,6 +80,11 @@ builder.Services.AddHostedService<ReconciliationService>();
 builder.Services.AddHostedService<MllpListener>();
 // Propagates staged ADT messages to the EMR; the sender's ACK never waits on the EMR.
 builder.Services.AddHostedService<Hl7RegistrationService>();
+// Outbound results: the mirror image. The EMR queues an ORU^R01, this sends it and reports back what
+// the peer said; the delivery state of record lives in the EMR, not in this process.
+builder.Services.AddSingleton<ResultDeliveryState>();
+builder.Services.AddSingleton<MllpClient>();
+builder.Services.AddHostedService<ResultDeliveryService>();
 
 WebApplication app = builder.Build();
 
@@ -122,6 +127,7 @@ app.MapGet("/health", (
     DicomScpState dicom,
     DicomWebState dicomWeb,
     Hl7State hl7,
+    ResultDeliveryState hl7Outbound,
     DicomForwardState forward,
     DicomForwardQueue forwardQueue,
     ReconciliationState reconciliation,
@@ -200,6 +206,21 @@ app.MapGet("/health", (
             lastRegistrationUtc = hl7.LastRegistrationUtc,
             lastRegistrationError = hl7.LastRegistrationError
         },
+        hl7Outbound = new
+        {
+            enabled = gateway.Value.Hl7Outbound.Enabled,
+            running = hl7Outbound.Running,
+            target = hl7Outbound.Target,
+            // Cleartext to a non-loopback peer is a configuration problem, and Validate() reports it;
+            // surfaced here as well so it is visible without reading the log.
+            cleartextPermitted = !gateway.Value.Hl7Outbound.UseTls,
+            polls = hl7Outbound.Polls,
+            sent = hl7Outbound.Sent,
+            failures = hl7Outbound.Failures,
+            deadLettered = hl7Outbound.DeadLettered,
+            lastSuccessUtc = hl7Outbound.LastSuccessUtc,
+            lastError = hl7Outbound.LastError
+        },
         pacs = new
         {
             enabled = gateway.Value.Pacs.Enabled,
@@ -255,6 +276,7 @@ app.MapGet("/metrics", (
     DicomForwardState forwardState,
     DicomForwardQueue forwardQueue,
     ReconciliationState reconciliationState,
+    ResultDeliveryState hl7OutboundState,
     ServiceTokenProvider tokens,
     IOptions<GatewayOptions> gateway,
     TimeProvider clock) =>
@@ -297,6 +319,10 @@ app.MapGet("/metrics", (
     Append("danphe_rig_reconciliation_matched", reconciliationState.Matched, "Studies present in both the index and the archive, last pass.");
     Append("danphe_rig_reconciliation_missing_in_archive", reconciliationState.MissingInArchive, "Indexed studies the archive did not report, last pass.");
     Append("danphe_rig_reconciliation_missing_in_index", reconciliationState.MissingInIndex, "Archived studies the index did not hold, last pass.");
+    Append("danphe_rig_hl7_outbound_running", hl7OutboundState.Running ? 1 : 0, "1 when outbound ORU^R01 delivery is active.");
+    Append("danphe_rig_hl7_outbound_sent_total", hl7OutboundState.Sent, "Results the RIS acknowledged with AA.");
+    Append("danphe_rig_hl7_outbound_failures_total", hl7OutboundState.Failures, "Delivery attempts that did not land and remain queued.");
+    Append("danphe_rig_hl7_outbound_dead_lettered_total", hl7OutboundState.DeadLettered, "Results parked because retries were exhausted or the payload could not be sent.");
 
     return Results.Text(builder.ToString(), "text/plain; version=0.0.4");
 });

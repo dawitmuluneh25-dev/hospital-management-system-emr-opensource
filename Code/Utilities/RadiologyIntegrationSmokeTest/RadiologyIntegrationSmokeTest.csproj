@@ -13,7 +13,7 @@
 
       dotnet run, passing: "Server=.\\SQLEXPRESS;Database=DampheRadIntTest;Integrated Security=True;TrustServerCertificate=True"
 
-    The database must already have RAD_INT_001..003 applied, and it is left clean afterwards: the
+    The database must already have RAD_INT_001..005 applied, and it is left clean afterwards: the
     harness deletes the rows it creates and switches the flags back to 0.
   -->
   <PropertyGroup>
