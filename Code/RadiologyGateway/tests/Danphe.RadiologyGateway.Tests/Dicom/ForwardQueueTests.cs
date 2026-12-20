@@ -119,6 +119,83 @@ public sealed class ForwardQueueTests : IDisposable
         Assert.Equal(1, queue.DeadLetterCount());
     }
 
+    [Fact]
+    public void Requeue_PutsADeadLetterBackWithAFreshAttemptCount()
+    {
+        DicomForwardQueue queue = NewQueue(out DicomInbox inbox);
+        string instance = StagedInstance(inbox);
+        queue.Enqueue(instance);
+
+        ForwardItem due = Assert.Single(queue.EnumerateDue(DateTime.UtcNow));
+        queue.RecordFailure(due, "archive down", TimeSpan.Zero);
+        ForwardItem second = Assert.Single(queue.EnumerateDue(DateTime.UtcNow));
+        queue.DeadLetter(second, "gave up");
+
+        DeadLetterItem dead = Assert.Single(queue.EnumerateDeadLetters());
+        Assert.True(queue.Requeue(dead.SidecarPath));
+
+        // Attempts reset: an operator re-queues after a fix, and resuming at 9 of 10 would dead-letter
+        // the study again within minutes of that fix.
+        ForwardItem requeued = Assert.Single(queue.EnumerateDue(DateTime.UtcNow));
+        Assert.Equal(0, requeued.Attempts);
+        Assert.Equal(0, queue.DeadLetterCount());
+        Assert.Equal(1, queue.PendingCount());
+    }
+
+    [Fact]
+    public void Requeue_RefusesADeadLetterWhosePixelsAreGone()
+    {
+        DicomForwardQueue queue = NewQueue(out DicomInbox inbox);
+        string instance = StagedInstance(inbox);
+        queue.Enqueue(instance);
+
+        ForwardItem due = Assert.Single(queue.EnumerateDue(DateTime.UtcNow));
+        queue.DeadLetter(due, "gave up");
+        DeadLetterItem dead = Assert.Single(queue.EnumerateDeadLetters());
+        File.Delete(instance);
+
+        // Re-queuing would only fail again and hide the fact that the study is unrecoverable locally.
+        Assert.False(queue.Requeue(dead.SidecarPath));
+        Assert.Equal(0, queue.PendingCount());
+        Assert.Equal(1, queue.DeadLetterCount());
+    }
+
+    [Fact]
+    public void Requeue_RefusesAPathOutsideTheStagingRoot()
+    {
+        DicomForwardQueue queue = NewQueue(out DicomInbox inbox);
+        queue.Enqueue(StagedInstance(inbox));
+
+        string outside = Path.Combine(Path.GetTempPath(), "not-a-sidecar.forward.dead.json");
+        File.WriteAllText(outside, "{}");
+
+        try
+        {
+            // The path arrives in a request body; it must never become a write primitive.
+            Assert.False(queue.Requeue(outside));
+        }
+        finally
+        {
+            File.Delete(outside);
+        }
+    }
+
+    [Fact]
+    public void QueueStateSurvivesANewInstance()
+    {
+        DicomForwardQueue first = NewQueue(out DicomInbox inbox);
+        first.Enqueue(StagedInstance(inbox));
+
+        var options = new GatewayOptions();
+        options.Dicom.StorageDirectory = _storage;
+
+        // A restarted process rebuilds the queue from the directory it left behind.
+        var restarted = new DicomForwardQueue(Options.Create(options), TimeProvider.System);
+
+        ForwardItem item = Assert.Single(restarted.EnumerateDue(DateTime.UtcNow));
+        Assert.EndsWith(".dcm", item.InstancePath);
+    }
+
     private DicomForwardQueue NewQueue(out DicomInbox inbox)
     {
         var options = new GatewayOptions();

@@ -29,6 +29,19 @@ public sealed record ForwardItem(
     string? LastError,
     ForwardState State);
 
+/// <summary>A study the queue gave up on, waiting for an operator to re-queue it.</summary>
+/// <param name="SidecarPath">Absolute path of the dead-letter marker.</param>
+/// <param name="InstancePath">Absolute path of the staged <c>.dcm</c>, which is never deleted.</param>
+/// <param name="Attempts">Attempts made before giving up.</param>
+/// <param name="LastError">Why it gave up.</param>
+/// <param name="DeadLetteredUtc">When it was dead-lettered.</param>
+public sealed record DeadLetterItem(
+    string SidecarPath,
+    string InstancePath,
+    int Attempts,
+    string? LastError,
+    DateTime DeadLetteredUtc);
+
 /// <summary>Counters for outbound delivery, surfaced on <c>/health</c> and <c>/metrics</c>.</summary>
 public sealed class DicomForwardState
 {
@@ -222,6 +235,112 @@ public sealed class DicomForwardQueue
         }
 
         return Directory.EnumerateFiles(_root, "*" + DeadSuffix, SearchOption.AllDirectories).Count();
+    }
+
+    /// <summary>Enumerates dead-lettered studies awaiting an operator, oldest first.</summary>
+    public IReadOnlyList<DeadLetterItem> EnumerateDeadLetters()
+    {
+        if (!Directory.Exists(_root))
+        {
+            return Array.Empty<DeadLetterItem>();
+        }
+
+        var items = new List<DeadLetterItem>();
+
+        foreach (string sidecarPath in Directory.EnumerateFiles(_root, "*" + DeadSuffix, SearchOption.AllDirectories))
+        {
+            Sidecar? entry = Read(sidecarPath);
+            if (entry is null || entry.State != ForwardState.DeadLettered)
+            {
+                continue;
+            }
+
+            items.Add(new DeadLetterItem(
+                sidecarPath,
+                entry.InstancePath,
+                entry.Attempts,
+                entry.LastError,
+                entry.NextAttemptUtc));
+        }
+
+        return items
+            .OrderBy(item => item.DeadLetteredUtc)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Puts a dead-lettered study back in the queue with its attempt count reset.
+    /// </summary>
+    /// <returns>True when the study is queued again; false when the marker or the pixels are gone.</returns>
+    /// <remarks>
+    /// Resetting the count is deliberate: an operator re-queues after fixing something — the archive
+    /// was down, the AE title was wrong — and starting at attempt 8 of 10 would dead-letter the study
+    /// again within minutes of that fix.
+    /// </remarks>
+    public bool Requeue(string sidecarPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sidecarPath);
+
+        string full = Path.GetFullPath(sidecarPath);
+
+        // The path comes from an operator request, so it must be confined to the staging root: a
+        // requeue must never be a file-write primitive against an arbitrary path.
+        if (!IsInsideRoot(full) || !full.EndsWith(DeadSuffix, StringComparison.OrdinalIgnoreCase) || !File.Exists(full))
+        {
+            return false;
+        }
+
+        Sidecar? entry = Read(full);
+        if (entry is null || entry.State != ForwardState.DeadLettered)
+        {
+            return false;
+        }
+
+        if (entry.InstancePath is not { Length: > 0 } || !File.Exists(entry.InstancePath))
+        {
+            // Nothing to send; re-queuing would only fail again and hide that the pixels are gone.
+            return false;
+        }
+
+        string pendingPath = full[..^DeadSuffix.Length] + PendingSuffix;
+        var requeued = new Sidecar
+        {
+            InstancePath = entry.InstancePath,
+            Attempts = 0,
+            NextAttemptUtc = _clock.GetUtcNow().UtcDateTime,
+            LastError = null,
+            State = ForwardState.Pending
+        };
+
+        Write(pendingPath, requeued);
+        File.Delete(full);
+        return true;
+    }
+
+    /// <summary>Re-queues every dead letter; returns how many were accepted.</summary>
+    public int RequeueAll()
+    {
+        int requeued = 0;
+
+        foreach (DeadLetterItem item in EnumerateDeadLetters())
+        {
+            if (Requeue(item.SidecarPath))
+            {
+                requeued++;
+            }
+        }
+
+        return requeued;
+    }
+
+    private bool IsInsideRoot(string fullPath)
+    {
+        string root = Path.GetFullPath(_root);
+        string prefix = root.EndsWith(Path.DirectorySeparatorChar)
+            ? root
+            : root + Path.DirectorySeparatorChar;
+
+        return fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Drops the sidecar once the archive has acknowledged the instance.</summary>

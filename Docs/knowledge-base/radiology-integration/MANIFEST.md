@@ -10,7 +10,7 @@ repository file, so the copy hash equals the source hash).
 
 | File | Type | Source in repository | Bytes | SHA-256 (first 12) |
 |---|---|---|---|---|
-| `00-handoff.md` | authored | — | 45,992 | — |
+| `00-handoff.md` | authored | — | 45,980 | — |
 | `01-project-requirements.md` | authored | — | 5,860 | — |
 | `02-implementation-plan.md` | snapshot | `Docs/Radiology-Integration-Implementation-Plan.md` | 55,453 | `BBBEDCB67B83` |
 | `03-repository-and-stack-context.md` | authored | — | 9,486 | — |
@@ -21,11 +21,11 @@ repository file, so the copy hash equals the source hash).
 | `08-data-mappings-and-schema.md` | snapshot | `.agents/skills/danphe-radiology-interop/references/data-mappings.md` | 7,764 | `A0DD33D972D1` |
 | `09-security-and-audit.md` | snapshot | `.agents/skills/danphe-radiology-interop/references/security-audit.md` | 6,818 | `B2EC9D10F2BF` |
 | `10-testing-and-operations.md` | snapshot | `.agents/skills/danphe-radiology-interop/references/testing-and-ops.md` | 6,706 | `4B1C93963E8D` |
-| `11-configuration-guide.md` | authored | — | 11,747 | — |
+| `11-configuration-guide.md` | authored | — | 12,748 | — |
 | `12-decision-log.md` | authored | — | 13,689 | — |
 | `13-glossary.md` | authored | — | 6,533 | — |
 | `README.md` | authored | — | 6,327 | — |
-| `MANIFEST.md` | authored | — | 5,550 | — |
+| `MANIFEST.md` | authored | — | 5,551 | — |
 
 Total: 8 snapshots, 8 authored documents. Every snapshot hash above was confirmed equal to its source
 hash at the time of creation.

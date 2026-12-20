@@ -165,3 +165,16 @@ keys, PACS/RIS credentials, `credentials.json` for cloud upload, database backup
 at the root), `bin/`, `obj/`, `packages/`, `node_modules/`, `dist/`, logs, and any file containing
 patient data. `appsettings.json` is tracked in this repository — treat every edit to it as a potential
 secret leak and review the diff before committing.
+
+**Dead-letter replay.** A dead letter is not terminal. `GET /admin/outbox` on the admin listener lists
+them (instance path, attempts, last error); `POST /admin/outbox/requeue` with `{"all":true}` or
+`{"instancePaths":[...]}` puts them back in the queue with the attempt count reset to zero — an operator
+re-queues *after* fixing the cause, and resuming at attempt 9 of 10 would dead-letter the study again
+minutes later. Three guards, all verified against a running host:
+
+- **Loopback only.** Enforced per request as well as by binding, so pointing `Admin:Url` at `0.0.0.0`
+  does not hand the network a file-write primitive behind a requeue call (403 otherwise).
+- **An empty body is a 400**, not "re-queue everything": a bare POST must not blast the whole pile into
+  an archive that may still be broken.
+- **Paths outside the staging root are refused**, and so is a dead letter whose `.dcm` is gone —
+  re-queuing that would only fail again and hide that the study is not locally recoverable.

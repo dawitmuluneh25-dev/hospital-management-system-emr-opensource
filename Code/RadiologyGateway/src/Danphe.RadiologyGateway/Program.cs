@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using Danphe.RadiologyGateway.Configuration;
 using Danphe.RadiologyGateway.Dicom;
@@ -246,6 +247,93 @@ app.MapGet("/metrics", (
     return Results.Text(builder.ToString(), "text/plain; version=0.0.4");
 });
 
-app.Logger.LogInformation("Radiology gateway admin listener on {AdminUrl} (/health, /metrics).", adminUrl);
+// ------------------------------------------------------------------------------------------------
+// Operator surface for the outbound queue. Loopback is enforced per request as well as by binding:
+// an operator who points Admin:Url at 0.0.0.0 should not thereby hand the network a file-write
+// primitive hidden behind a requeue call.
+// ------------------------------------------------------------------------------------------------
+
+app.MapGet("/admin/outbox", (DicomForwardQueue queue, HttpContext http) =>
+{
+    if (!IsLoopback(http))
+    {
+        return Results.StatusCode(403);
+    }
+
+    IReadOnlyList<DeadLetterItem> dead = queue.EnumerateDeadLetters();
+
+    return Results.Json(new
+    {
+        pending = queue.PendingCount(),
+        deadLetterCount = dead.Count,
+        deadLetters = dead.Select(item => new
+        {
+            instancePath = item.InstancePath,
+            attempts = item.Attempts,
+            lastError = item.LastError,
+            deadLetteredUtc = item.DeadLetteredUtc
+        })
+    });
+});
+
+app.MapPost("/admin/outbox/requeue", (RequeueRequest? request, DicomForwardQueue queue, HttpContext http) =>
+{
+    if (!IsLoopback(http))
+    {
+        return Results.StatusCode(403);
+    }
+
+    // Without a body the safe default is "do nothing": a bare POST must not silently re-send the whole
+    // dead-letter pile into a archive that may still be broken.
+    if (request is null || (!request.All && (request.InstancePaths is null || request.InstancePaths.Length == 0)))
+    {
+        return Results.BadRequest(new
+        {
+            error = "Specify either { \"all\": true } or { \"instancePaths\": [\"<path>\", ...] } from GET /admin/outbox."
+        });
+    }
+
+    int requeued = 0;
+    var refused = new List<string>();
+
+    if (request.All)
+    {
+        requeued = queue.RequeueAll();
+        refused.AddRange(queue.EnumerateDeadLetters().Select(item => item.SidecarPath));
+    }
+    else
+    {
+        foreach (string path in request.InstancePaths!)
+        {
+            if (queue.Requeue(path))
+            {
+                requeued++;
+            }
+            else
+            {
+                refused.Add(path);
+            }
+        }
+    }
+
+    return Results.Json(new
+    {
+        requeued,
+        refused,
+        pending = queue.PendingCount(),
+        deadLetterCount = queue.DeadLetterCount()
+    });
+});
+
+app.Logger.LogInformation("Radiology gateway admin listener on {AdminUrl} (/health, /metrics, /admin/outbox).", adminUrl);
 
 await app.RunAsync();
+
+/// <summary>True when the request arrived over loopback; the operator surface is local-only.</summary>
+static bool IsLoopback(Microsoft.AspNetCore.Http.HttpContext http)
+    => http.Connection.RemoteIpAddress is { } address && IPAddress.IsLoopback(address);
+
+/// <summary>Body of a re-queue request: everything, or an explicit list from <c>GET /admin/outbox</c>.</summary>
+/// <param name="All">Re-queue every dead letter.</param>
+/// <param name="InstancePaths">Dead-letter marker paths to re-queue, as returned by the listing.</param>
+public sealed record RequeueRequest(bool All, string[]? InstancePaths);

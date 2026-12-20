@@ -83,6 +83,36 @@ public sealed class ForwardLoopbackTests : IDisposable
     }
 
     [Fact]
+    public async Task StudySurvivesARestartAndIsForwardedAfterwards()
+    {
+        (DicomInbox inbox, DicomForwardQueue queue, GatewayOptions options) = CreateConfiguration();
+        BuildContainer(options, inbox);
+
+        int pacsPort = FreePort();
+        options.Pacs.Port = pacsPort;
+        StartPacs(pacsPort, accept: true);
+        StartGateway(options);
+
+        await StoreInstanceAsync(options.Dicom.Port);
+        Assert.Equal(1, queue.PendingCount());
+
+        // Nothing was delivered yet, and then the process goes away. A new queue over the same
+        // directory is what a restart looks like from the queue's point of view.
+        _gatewayServer?.Dispose();
+        _gatewayServer = null;
+
+        var restartedQueue = new DicomForwardQueue(Options.Create(options), TimeProvider.System);
+        ForwardItem survivor = Assert.Single(restartedQueue.EnumerateDue(DateTime.UtcNow));
+
+        var forwarder = new DicomForwarder(Options.Create(options));
+        await forwarder.SendAsync(survivor.InstancePath, CancellationToken.None);
+        restartedQueue.Complete(survivor);
+
+        Assert.Single(PacsStubScp.Received);
+        Assert.Equal(0, restartedQueue.PendingCount());
+    }
+
+    [Fact]
     public async Task ArchiveRefusingTheInstance_IsAFailureNotADelivery()
     {
         (DicomInbox inbox, DicomForwardQueue queue, GatewayOptions options) = CreateConfiguration();
