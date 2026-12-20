@@ -344,7 +344,7 @@ commands; `MANIFEST.md` holds sizes, SHA-256 of every snapshot and the exclusion
 | 1 | `RAD_INT_*` tables + incremental scripts, `IntegrationTokenConfig`, `ServiceIdentityAttribute`, `IRadiologyIntegrationService` skeleton, RIG service shell, audit + log redaction | **built and verified 2026-12-17** — see §8.1. Safe to ship with flags off; not a substitute for the Phase 0 decisions |
 | 2 | C-STORE SCP, forward to PACS, STOW-RS inbound, study registration API, index, unmatched queue, outbox/retry, reconciliation | **built, proven against a third-party archive (2026-12-20)** — C-STORE SCP, registration, index, unmatched queue, outbox + C-STORE SCU forwarder, STOW-RS outbound client, report-only reconciliation, dead-letter replay. Evidence is no longer loopback-only: `--probe-pacs` exit 0 against `dcmqrscp`, a real `storescu` → RIG → `dcmqrscp` round trip, a real STOW to `stowrsd`, and outage/recovery without loss or duplicate (§8.4); plus **inbound STOW-RS**, the last scope item, proven with dcm4che's own `stowrs` client (§8.5). Suite 104/104. Remaining: the production dcm4chee endpoint is still unknown and no modality has sent a study on site — both external |
 | 3 | QIDO/WADO through RIG, viewer tokens, SPA study list, legacy coexistence | **slice started** — viewer token codec + mint/consume are in (2026-12-20); D2 now signed as dcm4chee, so the QIDO/WADO route can proxy DICOMweb directly rather than shimming it. The SPA study list and the token hand-off endpoint wait on the Phase 3 viewer design |
-| 4 | MLLP listener/sender, ADT^A08/A40, ORU^R01, message log, dead letter, operator screen | not started |
+| 4 | MLLP listener/sender, ADT^A08/A40, ORU^R01, message log, dead letter, operator screen | **in progress** — transport layer built and proven with a real sender: MLLP framing, HL7 v2 parser, ACK/NAK, durable staging, sender allowlist, `/health` counters (§8.6). Not started: mapping ADT/ORU to clinical state (the EMR has no ADT or report endpoint yet), the outbound sender, dead letter, operator screen |
 | 5 | ORM^O01 both ways, accession correlation, MWL C-FIND SCP, legacy blob re-push | not started |
 | 6 | State machine, SLA timers, worklists, critical-result notification, dashboards, optional FHIR read API | not started |
 
@@ -471,6 +471,41 @@ Limit, stated plainly: this is proven against dcm4che's client on loopback, not 
 modality, and it does not close Phase 2 — the production dcm4chee endpoint and one real modality are
 still the missing evidence.
 
+### 8.6 HL7 v2 transport layer (2026-12-20)
+
+Phase 4 begins with the transport, because everything clinical depends on a message arriving intact and
+being acknowledged honestly. The listener is `Gateway:Hl7` on MLLP, disabled by default, loopback-only
+until MLLP over TLS exists.
+
+| Check | What ran | Result |
+|---|---|---|
+| Two messages, one connection | dcm4che `hl7snd -c 127.0.0.1:2575 adt1.hl7 adt2.hl7` | both acknowledged `MSA\|AA` on a single socket; `acksSent=2` |
+| Unparseable message | same sender, a message with an empty MSH-10 | `MSA\|AR\|\| MSH-10 (message control id) is missing.` and **nothing staged** |
+| Staging | inbox after the run | `MSG10001.hl7` + `.meta.json`, `MSG10002.hl7` + `.meta.json`; the rejected message left no file |
+| `/health` | `hl7` block | `listening=true`, `messagesReceived=3`, `acksSent=2`, `naksSent=1`, last error recorded |
+
+**A defect the tests caught, which the live run would not have.** The first framing implementation read
+the socket in 8 KiB chunks and returned as soon as it saw a terminator — discarding whatever else that
+chunk contained. `hl7snd` sends one message per connection by default, so the live proof passed while a
+sender that pipelines two messages into one segment would silently lose the second. The reader is now
+per-connection state (`MllpReader`) that retains over-read bytes, and the two-message case is a test.
+
+Design points worth keeping:
+
+- **Stage before acknowledging.** AA tells the sender it may forget the message, so a message that was
+  not written is answered AE, not AA. A staging failure is retryable by the sender, which is the point.
+- **Files are keyed by control id**, so a retransmission after a timeout overwrites rather than
+  duplicating.
+- **An MLLP error closes the connection.** After a lost frame boundary, every later byte on that socket
+  is suspect; resynchronising would guess.
+- **An unparseable message still gets an ACK** (AR with the reason), because a sender blocked waiting
+  for MSA is worse than a sender told why it was refused.
+
+What this slice deliberately does not do: it does not map ADT or ORU to clinical state, because the EMR
+has no `adt` or `reports` endpoint yet (`IntegrationRadiologyController` exposes studies and health
+only). Nor does it send outbound messages, dead-letter, or offer an operator screen. Those are the rest
+of Phase 4.
+
 ---
 
 ## 9. Integration prerequisites
@@ -518,7 +553,7 @@ k6 for HTTP load. No Docker on this machine — plan a native install or add Doc
 | 4 | Request vendor conformance statement, RIS spec, firewall/certificates | Requests raised and tracked |
 | 5 | ~~Freeze `RAD_INT_*` DDL v1 and the 13 endpoint shapes as DTOs in `DanpheEMR.Contracts`~~ | **partly done** — DDL v1 and the Phase 1 DTOs are frozen and verified; the Phase 2–6 endpoint shapes are still illustrative |
 | 6 | ~~Name and place the `CORE_CFG_Parameters` `Radiology` flags~~ | **done** — five flags seeded by `RAD_INT_003`, each defaulting to `'0'`, asserted by the smoke and HTTP harnesses |
-| 7 | Stand up the test PACS and MLLP simulator | **archive half done** — the `dcm4che` 5.35.2 toolkit provides a real C-STORE/C-FIND archive (`dcmqrscp`), a real SCU (`storescu`/`findscu`) and a real STOW-RS peer (`stowrsd`); the first end-to-end and outage-recovery runs are in §8.4. Still missing: an MLLP simulator, and the production dcm4chee endpoint |
+| 7 | Stand up the test PACS and MLLP simulator | **archive half done** — the `dcm4che` 5.35.2 toolkit provides a real C-STORE/C-FIND archive (`dcmqrscp`), a real SCU (`storescu`/`findscu`) and a real STOW-RS peer (`stowrsd`); the first end-to-end and outage-recovery runs are in §8.4. The MLLP gap closed too — the same toolkit ships `hl7snd` (sender) and `hl7rcv` (receiver), used for the Phase 4 proof in §8.6. Still missing: the production dcm4chee endpoint |
 | 8 | ~~Add the server build + RIG publish + test stage to CI~~ | **gateway stage is live-capable**: `.github/workflows/radiology-gateway.yml` runs restore → Release build → Release tests on `ubuntu-latest`, triggered on changes to the gateway or contracts. The stale `radiology-gateway` pipeline was removed from `bitbucket-pipelines.yml` (this repository is on GitHub, so it never ran; two definitions drift). Still open: the net461 build and both harnesses need a self-hosted Windows runner with the 4.6.1 targeting pack — documented as a disabled job, not invented. **Executed on GitHub, twice, both `success`** — run 1 (`5e5792f7`, 38 s) and run 2 (`b80bc5a6`, 40 s, which also compiled the live STOW-RS check). The path filter now includes `Code/Utilities/StowRsLiveCheck/**`, so a change to that project alone can no longer slip past the gate |
 | 9 | ~~Configure the audit sink for `RadiologyIntegrationDbContext`~~ | **location done** — explicit application-owned folder, verified; **retention still open** (one file per event, no rotation) (§15.10) |
 

@@ -306,3 +306,39 @@ $env:Gateway__DicomWeb__AllowCleartext='true'    # lab only
 # then, from the dcm4che toolkit:
 stowrs --url http://127.0.0.1:8081/dicomweb/studies --bearer <token> instance.dcm
 ```
+
+### 3.9 Inbound HL7 v2 over MLLP (`Gateway:Hl7`)
+
+The RIS/HIS pushes ADT and ORU messages here. Disabled by default.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Starts the listener at all |
+| `BindAddress` | `127.0.0.1` | Must be **loopback** until MLLP over TLS exists; an off-host cleartext clinical feed is refused at startup |
+| `Port` | 2575 | MLLP port |
+| `AllowedSenderAddresses` | `[]` | **Empty means loopback only** — the opposite of the DICOM listener, because MLLP has no AE title to fall back on |
+| `MaxMessageBytes` | 1 MiB | Payload cap, framing excluded |
+| `StorageDirectory` | `hl7-inbox` | Where messages and their metadata are staged |
+| `SendingApplication` / `SendingFacility` | `DANPHE_RIG` / `DANPHE` | Identity asserted in ACK MSH-3/MSH-4 |
+
+What the listener answers:
+
+| Situation | ACK | Stored |
+|---|---|---|
+| Parsed and written to disk | `MSA\|AA\|<control id>` | Yes |
+| Parsed but could not be stored | `MSA\|AE\|<control id>\|<reason>` | No — the sender keeps it |
+| Not parseable (no MSH, no MSH-9, no MSH-10) | `MSA\|AR\|\|<reason>` | No |
+| Framing broken or message truncated | none; the connection is closed | No |
+
+Lab run, with the third-party sender from the dcm4che toolkit:
+
+```powershell
+$env:Gateway__Hl7__Enabled='true'
+$env:Gateway__Hl7__BindAddress='127.0.0.1'
+$env:Gateway__Hl7__Port='2575'
+# then:
+hl7snd -c 127.0.0.1:2575 adt-a08.hl7
+```
+
+`hl7snd` prints the ACK it receives, so the acknowledgement is observable from the sender's side rather
+than inferred from a log. A message with an empty MSH-10 is a fast way to see the AR path.

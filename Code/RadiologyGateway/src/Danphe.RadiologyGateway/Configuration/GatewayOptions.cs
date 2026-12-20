@@ -39,6 +39,9 @@ public sealed class GatewayOptions
     /// <summary>Inbound DICOMweb receiver (STOW-RS). Disabled by default.</summary>
     public DicomWebOptions DicomWeb { get; set; } = new();
 
+    /// <summary>Inbound HL7 v2 listener (MLLP). Disabled by default.</summary>
+    public Hl7Options Hl7 { get; set; } = new();
+
     /// <summary>
     /// Returns human-readable configuration problems. An empty list means the gateway can start
     /// and authenticate; anything else is reported on <c>/health</c> and logged at startup.
@@ -123,6 +126,10 @@ public sealed class GatewayOptions
         // An enabled STOW-RS receiver without a token would accept patient images from anyone who can
         // reach the port, so the token is a startup problem rather than a request-time nuisance.
         problems.AddRange(DicomWeb.Validate());
+
+        // MLLP has no credential at all: the bind address and the sender allowlist are the whole
+        // access-control story, so an off-host bind without TLS is refused rather than warned about.
+        problems.AddRange(Hl7.Validate());
 
         if (Reconciliation.Enabled && !Pacs.Enabled)
         {

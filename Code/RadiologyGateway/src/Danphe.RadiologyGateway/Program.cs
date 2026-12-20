@@ -3,6 +3,7 @@ using System.Text;
 using Danphe.RadiologyGateway.Configuration;
 using Danphe.RadiologyGateway.Dicom;
 using Danphe.RadiologyGateway.Emr;
+using Danphe.RadiologyGateway.Hl7;
 using Danphe.RadiologyGateway.Hosting;
 using Danphe.RadiologyGateway.Reconciliation;
 using Danphe.RadiologyGateway.Security;
@@ -57,6 +58,8 @@ builder.Services.AddHostedService<EmrHeartbeatService>();
 // registration loop and /health must all observe the same state.
 builder.Services.AddSingleton<DicomScpState>();
 builder.Services.AddSingleton<DicomWebState>();
+builder.Services.AddSingleton<Hl7State>();
+builder.Services.AddSingleton<Hl7Inbox>();
 builder.Services.AddSingleton<DicomForwardState>();
 builder.Services.TryAddSingleton<DicomInbox>();
 builder.Services.TryAddSingleton<DicomForwardQueue>();
@@ -73,6 +76,8 @@ builder.Services.AddHostedService<DicomScpHost>();
 builder.Services.AddHostedService<InboxRegistrationService>();
 builder.Services.AddHostedService<DicomForwardService>();
 builder.Services.AddHostedService<ReconciliationService>();
+// Inbound HL7 v2 over MLLP: ADT and ORU arrive from the RIS/HIS, and the message log is the audit trail.
+builder.Services.AddHostedService<MllpListener>();
 
 WebApplication app = builder.Build();
 
@@ -114,6 +119,7 @@ app.MapGet("/health", (
     GatewayHealthState state,
     DicomScpState dicom,
     DicomWebState dicomWeb,
+    Hl7State hl7,
     DicomForwardState forward,
     DicomForwardQueue forwardQueue,
     ReconciliationState reconciliation,
@@ -174,6 +180,19 @@ app.MapGet("/health", (
             instancesRejected = dicomWeb.InstancesRejected,
             lastRequestUtc = dicomWeb.LastRequestUtc,
             lastError = dicomWeb.LastError
+        },
+        hl7 = new
+        {
+            enabled = gateway.Value.Hl7.Enabled,
+            listening = hl7.Listening,
+            bind = hl7.BindAddress,
+            port = hl7.Port,
+            messagesReceived = hl7.MessagesReceived,
+            acksSent = hl7.AcksSent,
+            naksSent = hl7.NaksSent,
+            lastMessageType = hl7.LastMessageType,
+            lastMessageUtc = hl7.LastMessageUtc,
+            lastError = hl7.LastError
         },
         pacs = new
         {
