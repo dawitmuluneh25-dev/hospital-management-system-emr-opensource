@@ -1,0 +1,95 @@
+# Radiology Integration Gateway — server-side gate for the PACS/RIS work.
+#
+# This is the workflow that actually runs. `bitbucket-pipelines.yml` in the root was written when the
+# repository was assumed to be on Bitbucket; this repository is on GitHub, so that file never executed
+# and has been reduced to a pointer. See Docs/knowledge-base/radiology-integration/00-handoff.md §8.
+#
+# Scope: the .NET 8 gateway solution only — restore, Release build, Release tests, including the DIMSE
+# loopback tests, which need no PACS and no database. Nothing in that solution targets .NET Framework,
+# so it builds on a hosted Linux runner.
+#
+# NOT covered here, on purpose:
+#   * the net461 EMR solution — needs a Windows runner with the 4.6.1 reference assemblies.
+#   * the net461 smoke and legacy-contract harnesses — same reason, plus a database.
+#   * anything needing a real archive: the loopback double is the whole point of the gateway tests.
+#
+# The commands match what was verified locally on 2026-12-20: 95/95 tests, 0 warnings.
+name: Radiology gateway
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'Code/RadiologyGateway/**'
+      - 'Code/Components/DanpheEMR.Contracts/**'
+      - 'Code/Components/DanpheEMR.RadiologyIntegration/**'
+      - 'Database/Incremental/**'
+      - '.github/workflows/radiology-gateway.yml'
+  pull_request:
+    paths:
+      - 'Code/RadiologyGateway/**'
+      - 'Code/Components/DanpheEMR.Contracts/**'
+      - 'Code/Components/DanpheEMR.RadiologyIntegration/**'
+      - 'Database/Incremental/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to the same branch makes the older run's verdict worthless.
+  group: radiology-gateway-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gateway:
+    name: Gateway build and tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore
+        run: dotnet restore Code/RadiologyGateway/DanpheRadiologyGateway.sln
+
+      - name: Build (Release)
+        run: dotnet build Code/RadiologyGateway/DanpheRadiologyGateway.sln -c Release --no-restore
+
+      - name: Test (Release)
+        run: >
+          dotnet test Code/RadiologyGateway/DanpheRadiologyGateway.sln
+          -c Release --no-build --nologo
+          --logger "trx;LogFileName=gateway-tests.trx"
+          --results-directory TestResults
+
+      - name: Publish test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gateway-test-results
+          path: TestResults/**/*.trx
+          if-no-files-found: warn
+
+# ------------------------------------------------------------------------------------------------
+# The EMR half is deliberately not enabled. It needs a self-hosted Windows runner with the .NET
+# Framework 4.6.1 targeting pack (or the Microsoft.NETFramework.ReferenceAssemblies package added to
+# every net461 project, which would change the legacy build and is not a CI decision).
+#
+#   emr-net461:
+#     name: EMR net461 build, smoke and contract tests
+#     runs-on: [self-hosted, windows, net461]
+#     steps:
+#       - uses: actions/checkout@v4
+#       - run: dotnet build Code/Solutions/DanpheEMR.sln -v m "/p:TargetFrameworkRootPath=C:\reference-assemblies\net461\build\"
+#       - run: Code/Utilities/RadiologyIntegrationSmokeTest/bin/Debug/net461/RadiologyIntegrationSmokeTest.exe
+#             # requires the Danphe_PACS environment, which does not exist yet (hand-off item 6)
+#       - run: Code/Utilities/LegacyDicomContractTest/bin/Debug/net461/LegacyDicomContractTest.exe .
+#
+# An unreachable job is worse than an honest comment, so it stays a comment until such a runner exists.
+# ------------------------------------------------------------------------------------------------
