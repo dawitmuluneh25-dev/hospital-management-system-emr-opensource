@@ -38,12 +38,16 @@ public sealed class DicomForwardException : Exception
 public sealed class DicomForwarder
 {
     private readonly IOptions<GatewayOptions> _options;
+    private readonly StowRsClient? _stow;
 
     /// <summary>Creates the forwarder from configuration.</summary>
-    public DicomForwarder(IOptions<GatewayOptions> options)
+    /// <param name="options">Gateway configuration.</param>
+    /// <param name="stow">DICOMweb client; only required when the configured transport is STOW-RS.</param>
+    public DicomForwarder(IOptions<GatewayOptions> options, StowRsClient? stow = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
+        _stow = stow;
     }
 
     /// <summary>Sends the file at <paramref name="instancePath"/>; throws when it is not acknowledged.</summary>
@@ -52,6 +56,18 @@ public sealed class DicomForwarder
         ArgumentException.ThrowIfNullOrWhiteSpace(instancePath);
 
         DicomForwardOptions pacs = _options.Value.Pacs;
+
+        if (string.Equals(pacs.Transport, DicomForwardOptions.TransportStowRs, StringComparison.OrdinalIgnoreCase))
+        {
+            if (_stow is null)
+            {
+                throw new DicomForwardException(
+                    "Transport is STOW-RS but no DICOMweb client is configured; refusing to report a delivery.");
+            }
+
+            await _stow.SendAsync(instancePath, pacs, cancellationToken).ConfigureAwait(false);
+            return;
+        }
 
         DicomFile file;
         try

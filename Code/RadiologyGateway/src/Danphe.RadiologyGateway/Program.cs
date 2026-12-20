@@ -59,6 +59,9 @@ builder.Services.AddSingleton<DicomScpState>();
 builder.Services.AddSingleton<DicomForwardState>();
 builder.Services.TryAddSingleton<DicomInbox>();
 builder.Services.TryAddSingleton<DicomForwardQueue>();
+// A dedicated client: STOW-RS posts large bodies to the archive, and sharing the EMR client's handler
+// would couple archive timeouts to EMR ones.
+builder.Services.AddHttpClient<StowRsClient>();
 builder.Services.AddSingleton<DicomForwarder>();
 builder.Services.AddSingleton<DicomQueryClient>();
 builder.Services.AddSingleton<ReconciliationState>();

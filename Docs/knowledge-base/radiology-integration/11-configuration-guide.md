@@ -232,3 +232,26 @@ Properties that matter operationally:
 **Not built, on purpose:** the HTTP endpoint that hands a token to the browser. Its caller is the new
 viewer route, whose auth flow is Phase 3 design and depends on D3's viewer decision. Writing it now
 would commit to a flow nobody has agreed.
+### 3.6 STOW-RS outbound (D2 unlocked this)
+
+`Gateway:Pacs:Transport` is `C-STORE` (default) or `STOW-RS`. C-STORE stays the default even though D2
+settled on dcm4chee, so swapping transport is a configuration change and never a rewrite — and so a
+failed DICOMweb experiment cannot take down the path that already works.
+
+| Setting | Default | Note |
+|---|---|---|
+| `Transport` | `C-STORE` | `STOW-RS` posts to `{StowRsBaseUrl}/studies` |
+| `StowRsBaseUrl` | empty | Include the AE title: `https://pacs:8443/dcm4chee-arc/aets/DCM4CHEE/rs` |
+| `StowTimeoutMs` | `120000` | HTTP timeout per post |
+
+**The verdict is the difficult part, not the POST.** A STOW-RS reply can be HTTP 200 and still carry a
+Failed SOP Sequence (`0008,1198`) — the archive accepted the request and refused objects inside it. So a
+delivery requires **2xx and no failed objects**; a partial answer is a failure, exactly as a C-STORE
+Warning is not a delivery. An unreadable response body is a failure too, not an assumption of success.
+An empty 2xx body is accepted, because PS3.18 allows an archive to answer without a dataset.
+
+A plain `http` base URL is reported by `Validate()` as a cleartext risk rather than silently blocked:
+that is a decision a deployment must own, and the validator's job is to make sure it is a conscious one.
+
+Still unproven against a real archive: everything here is exercised against a stubbed HTTP handler.
+Run `--probe-pacs` and a single real STOW before pointing the queue at dcm4chee.

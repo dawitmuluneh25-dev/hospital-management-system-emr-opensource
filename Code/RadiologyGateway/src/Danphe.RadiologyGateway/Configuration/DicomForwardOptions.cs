@@ -21,6 +21,12 @@ public sealed class DicomForwardOptions
     /// <summary>Value that must never reach production; used to detect an unfilled template.</summary>
     public const string PlaceholderCalledAe = "PACS_PLACEHOLDER";
 
+    /// <summary>DIMSE C-STORE. The floor every archive supports, and the default.</summary>
+    public const string TransportCStore = "C-STORE";
+
+    /// <summary>DICOMweb STOW-RS. Available on dcm4chee (D2, 2026-12-20) but never assumed.</summary>
+    public const string TransportStowRs = "STOW-RS";
+
     /// <summary>Enables forwarding to the archive. Default false.</summary>
     public bool Enabled { get; set; }
 
@@ -53,6 +59,23 @@ public sealed class DicomForwardOptions
 
     /// <summary>Per-association timeout, in milliseconds.</summary>
     public int AssociationTimeoutMs { get; set; } = 60000;
+
+    /// <summary>
+    /// Outbound transport: <see cref="TransportCStore"/> (default) or <see cref="TransportStowRs"/>.
+    /// C-STORE stays the default even though D2 settled on an archive that offers DICOMweb, so a
+    /// transport swap is a configuration change and never a rewrite.
+    /// </summary>
+    public string Transport { get; set; } = TransportCStore;
+
+    /// <summary>
+    /// DICOMweb base URL, including the AE title, e.g.
+    /// <c>https://pacs.example.org:8443/dcm4chee-arc/aets/DCM4CHEE/rs</c>. Instances are posted to
+    /// <c>{base}/studies</c>.
+    /// </summary>
+    public string StowRsBaseUrl { get; set; } = string.Empty;
+
+    /// <summary>HTTP timeout for a STOW-RS post, in milliseconds.</summary>
+    public int StowTimeoutMs { get; set; } = 120000;
 
     /// <summary>Returns human-readable problems; empty means forwarding may start.</summary>
     public IReadOnlyList<string> Validate()
@@ -122,6 +145,42 @@ public sealed class DicomForwardOptions
         {
             problems.Add(FormattableString.Invariant(
                 $"Gateway:Pacs:AssociationTimeoutMs must be between 1000 and 600000 (found {AssociationTimeoutMs})."));
+        }
+
+        string transport = (Transport ?? string.Empty).Trim();
+
+        if (!string.Equals(transport, TransportCStore, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(transport, TransportStowRs, StringComparison.OrdinalIgnoreCase))
+        {
+            problems.Add(
+                "Gateway:Pacs:Transport must be '" + TransportCStore + "' or '" + TransportStowRs +
+                "' (found '" + Transport + "').");
+        }
+
+        if (string.Equals(transport, TransportStowRs, StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(StowRsBaseUrl))
+            {
+                problems.Add("Gateway:Pacs:StowRsBaseUrl is required when Transport is '" + TransportStowRs + "'.");
+            }
+            else if (!Uri.TryCreate(StowRsBaseUrl, UriKind.Absolute, out Uri? stowUri)
+                     || (stowUri.Scheme != Uri.UriSchemeHttp && stowUri.Scheme != Uri.UriSchemeHttps))
+            {
+                problems.Add("Gateway:Pacs:StowRsBaseUrl must be an absolute http(s) URL.");
+            }
+            else if (stowUri.Scheme == Uri.UriSchemeHttp)
+            {
+                // Allowed for a lab instance, refused in production by the deployment checklist, not by
+                // this validator: patient images over cleartext is a decision someone must own, so it is
+                // reported loudly rather than silently blocked.
+                problems.Add("Gateway:Pacs:StowRsBaseUrl uses http, so studies and their metadata would cross the network in clear text. Use https for anything but a test instance.");
+            }
+        }
+
+        if (StowTimeoutMs is < 5000 or > 600000)
+        {
+            problems.Add(FormattableString.Invariant(
+                $"Gateway:Pacs:StowTimeoutMs must be between 5000 and 600000 (found {StowTimeoutMs})."));
         }
 
         return problems;
