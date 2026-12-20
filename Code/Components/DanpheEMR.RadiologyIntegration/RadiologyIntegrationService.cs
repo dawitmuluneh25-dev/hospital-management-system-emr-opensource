@@ -130,6 +130,27 @@ namespace DanpheEMR.RadiologyIntegration
         }
 
         /// <inheritdoc />
+        public IList<StudyIndexDto> ListStudies(long afterStudyIndexId, int take)
+        {
+            long cursor = afterStudyIndexId < 0 ? 0 : afterStudyIndexId;
+            int pageSize = take < 1 ? 200 : (take > 500 ? 500 : take);
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                EnsureEnabled(db, RadiologyFlagKeys.StudyIndexRead);
+
+                return db.Studies
+                    .AsNoTracking()
+                    .Where(s => (long)s.StudyIndexId > cursor)
+                    .OrderBy(s => s.StudyIndexId)
+                    .Take(pageSize)
+                    .ToList()
+                    .Select(ToStudyIndexDto)
+                    .ToList();
+            }
+        }
+
+        /// <inheritdoc />
         public IList<UnmatchedStudyDto> GetUnmatched(int take)
         {
             int pageSize = take < 1 ? 50 : (take > 200 ? 200 : take);

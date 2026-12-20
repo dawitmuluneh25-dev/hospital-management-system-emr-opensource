@@ -3,6 +3,7 @@ using Danphe.RadiologyGateway.Configuration;
 using Danphe.RadiologyGateway.Dicom;
 using Danphe.RadiologyGateway.Emr;
 using Danphe.RadiologyGateway.Hosting;
+using Danphe.RadiologyGateway.Reconciliation;
 using Danphe.RadiologyGateway.Security;
 using FellowOakDicom;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -50,9 +51,12 @@ builder.Services.AddSingleton<DicomForwardState>();
 builder.Services.TryAddSingleton<DicomInbox>();
 builder.Services.TryAddSingleton<DicomForwardQueue>();
 builder.Services.AddSingleton<DicomForwarder>();
+builder.Services.AddSingleton<DicomQueryClient>();
+builder.Services.AddSingleton<ReconciliationState>();
 builder.Services.AddHostedService<DicomScpHost>();
 builder.Services.AddHostedService<InboxRegistrationService>();
 builder.Services.AddHostedService<DicomForwardService>();
+builder.Services.AddHostedService<ReconciliationService>();
 
 WebApplication app = builder.Build();
 
@@ -95,6 +99,7 @@ app.MapGet("/health", (
     DicomScpState dicom,
     DicomForwardState forward,
     DicomForwardQueue forwardQueue,
+    ReconciliationState reconciliation,
     IOptions<GatewayOptions> gateway,
     TimeProvider clock) =>
 {
@@ -153,6 +158,21 @@ app.MapGet("/health", (
             lastSuccessUtc = forward.LastSuccessUtc,
             lastError = forward.LastError
         },
+        reconciliation = new
+        {
+            enabled = gateway.Value.Reconciliation.Enabled,
+            running = reconciliation.Running,
+            lastRunUtc = reconciliation.LastRunUtc,
+            lastCleanUtc = reconciliation.LastCleanUtc,
+            matched = reconciliation.Matched,
+            missingInArchive = reconciliation.MissingInArchive,
+            missingInIndex = reconciliation.MissingInIndex,
+            truncated = reconciliation.Truncated,
+            runs = reconciliation.Runs,
+            failures = reconciliation.Failures,
+            lastReportPath = reconciliation.LastReportPath,
+            lastError = reconciliation.LastError
+        },
         emr = new
         {
             baseUrl = gateway.Value.Emr.BaseUrl,
@@ -179,6 +199,7 @@ app.MapGet("/metrics", (
     DicomScpState dicomState,
     DicomForwardState forwardState,
     DicomForwardQueue forwardQueue,
+    ReconciliationState reconciliationState,
     ServiceTokenProvider tokens,
     IOptions<GatewayOptions> gateway,
     TimeProvider clock) =>
@@ -215,6 +236,12 @@ app.MapGet("/metrics", (
     Append("danphe_rig_pacs_sent_total", forwardState.Sent, "Instances the archive acknowledged with Success.");
     Append("danphe_rig_pacs_failures_total", forwardState.Failures, "Delivery attempts that failed and were rescheduled.");
     Append("danphe_rig_pacs_dead_lettered_total", forwardState.DeadLettered, "Instances dead-lettered since start.");
+    Append("danphe_rig_reconciliation_running", reconciliationState.Running ? 1 : 0, "1 when the reconciliation sweep is scheduled.");
+    Append("danphe_rig_reconciliation_runs_total", reconciliationState.Runs, "Reconciliation passes completed.");
+    Append("danphe_rig_reconciliation_failures_total", reconciliationState.Failures, "Reconciliation passes that failed before comparing.");
+    Append("danphe_rig_reconciliation_matched", reconciliationState.Matched, "Studies present in both the index and the archive, last pass.");
+    Append("danphe_rig_reconciliation_missing_in_archive", reconciliationState.MissingInArchive, "Indexed studies the archive did not report, last pass.");
+    Append("danphe_rig_reconciliation_missing_in_index", reconciliationState.MissingInIndex, "Archived studies the index did not hold, last pass.");
 
     return Results.Text(builder.ToString(), "text/plain; version=0.0.4");
 });

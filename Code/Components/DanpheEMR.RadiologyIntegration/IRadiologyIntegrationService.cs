@@ -43,6 +43,18 @@ namespace DanpheEMR.RadiologyIntegration
         /// <param name="studyInstanceUid">DICOM (0020,000D).</param>
         StudyIndexDto GetStudy(string studyInstanceUid);
 
+        /// <summary>
+        /// Pages through index rows by ascending <c>StudyIndexId</c>, for reconciliation against the
+        /// archive.
+        /// </summary>
+        /// <param name="afterStudyIndexId">Exclusive cursor; 0 starts at the beginning.</param>
+        /// <param name="take">Maximum rows to return; clamped to 1..500.</param>
+        /// <remarks>
+        /// Keyset paging, not <c>Skip</c>: reconciliation must not miss rows appended while it pages,
+        /// and the primary key is the only ordering that is stable under inserts.
+        /// </remarks>
+        IList<StudyIndexDto> ListStudies(long afterStudyIndexId, int take);
+
         /// <summary>Open entries in the unmatched-study worklist, oldest first.</summary>
         /// <param name="take">Maximum rows to return; clamped to 1..200.</param>
         IList<UnmatchedStudyDto> GetUnmatched(int take);

@@ -63,6 +63,22 @@ public sealed class EmrIntegrationClient
     }
 
     /// <summary>
+    /// Reads one page of index rows for reconciliation, ordered by ascending <c>StudyIndexId</c>.
+    /// </summary>
+    /// <param name="afterStudyIndexId">Exclusive cursor; 0 starts at the beginning.</param>
+    /// <param name="take">Page size the EMR will clamp to 1..500.</param>
+    public Task<IList<StudyIndexDto>> ListStudiesAsync(
+        long afterStudyIndexId,
+        int take,
+        CancellationToken cancellationToken = default)
+    {
+        string path = FormattableString.Invariant(
+            $"{_options.Emr.StudyRegistrationPath.TrimEnd('/')}?afterId={afterStudyIndexId}&take={take}");
+
+        return GetAsync<IList<StudyIndexDto>>(path, cancellationToken);
+    }
+
+    /// <summary>
     /// Registers a study in the EMR index. Idempotent on the EMR side, so a retry after a timeout
     /// is safe and returns the existing row.
     /// </summary>

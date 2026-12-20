@@ -72,6 +72,22 @@ namespace DanpheEMR.Controllers.RadiologyIntegration
         }
 
         /// <summary>
+        /// Pages through index rows for reconciliation against the archive.
+        /// </summary>
+        /// <param name="afterId">Exclusive <c>StudyIndexId</c> cursor; 0 starts at the beginning.</param>
+        /// <param name="take">Page size, clamped to 1..500.</param>
+        /// <remarks>
+        /// Keyset paging rather than an offset: a reconciliation sweep must not skip rows that are
+        /// registered while it is still reading.
+        /// </remarks>
+        [HttpGet("studies")]
+        [ServiceIdentity(RequiredScopes = new[] { RadiologyScopes.IntegrationRead })]
+        public IActionResult ListStudies([FromQuery] long afterId = 0, [FromQuery] int take = 200)
+        {
+            return Execute(() => _service.ListStudies(afterId, take), "ListStudies");
+        }
+
+        /// <summary>
         /// Integration health and backlog summary. Read-only and never flag-gated, so a gateway can
         /// always learn *why* its other calls are being refused.
         /// </summary>

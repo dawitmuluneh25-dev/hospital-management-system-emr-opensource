@@ -66,6 +66,36 @@ One sidecar per staged instance, `<instance>.dcm.forward.pending.json`, written 
 - One file per instance is chatty by design at Phase 2 volumes; if the queue ever exceeds a few
   thousand items, that is the signal to move it to a table, not to tune the poll interval.
 
+### 3.2 Reconciliation (`Gateway:Reconciliation`)
+
+Compares `RAD_INT_Study` with the studies the archive actually reports, via a study-level C-FIND.
+Disabled by default, and it **requires `Gateway:Pacs` to be enabled** because it queries through the
+same endpoint.
+
+| Setting | Default | Note |
+|---|---|---|
+| `Enabled` | `false` | Opens an association to the archive on a schedule |
+| `IntervalMinutes` | `1440` | Daily. The first pass waits one interval — running at startup would race the forwards it audits |
+| `PageSize` | `200` | Keyset pages through the index by `StudyIndexId` |
+| `MaxIndexRows`, `MaxArchiveStudies` | `100000` | Hard stops so a runaway table cannot hold a sweep open |
+| `MaxReportedDifferences` | `500` | List length in the report; **counts stay exact** |
+| `ReportDirectory` | `Logs/reconciliation` | Anchored to the application directory, not the working directory |
+
+What the two directions mean, because they are not the same problem:
+
+- **Indexed, not archived** — the clinical failure. The EMR believes the study exists and a radiologist
+  cannot open it. Expected signature of a dead-lettered forward.
+- **Archived, not indexed** — the integration failure. Images exist that no order points at, usually a
+  modality sending to the wrong AE title.
+
+The pass is **report-only**: it never re-sends, deletes or re-registers. Every difference has two
+plausible explanations (genuinely missing, or a query that did not match), and a job that guesses
+between them turns into an outage. A truncated sweep is never reported as clean, even when the sets
+match — a cut-short answer is not evidence of agreement.
+
+Reports are JSON under `Logs/reconciliation/reconciliation-<utc>.json`; the last result is on `/health`
+under `reconciliation`, and `/metrics` exposes `danphe_rig_reconciliation_*`.
+
 ## 4. Network and ports
 
 | Surface | Port | Exposure | Control |

@@ -33,6 +33,9 @@ public sealed class GatewayOptions
     /// <summary>Outbound archive forwarding (C-STORE SCU). Disabled by default.</summary>
     public DicomForwardOptions Pacs { get; set; } = new();
 
+    /// <summary>Index-versus-archive reconciliation. Disabled by default.</summary>
+    public ReconciliationOptions Reconciliation { get; set; } = new();
+
     /// <summary>
     /// Returns human-readable configuration problems. An empty list means the gateway can start
     /// and authenticate; anything else is reported on <c>/health</c> and logged at startup.
@@ -109,6 +112,15 @@ public sealed class GatewayOptions
 
         // Likewise for forwarding: a disabled archive destination cannot be wrong.
         problems.AddRange(Pacs.Validate());
+
+        // Reconciliation without a configured archive would query nothing and report a clean bill of
+        // health for an archive it never reached.
+        problems.AddRange(Reconciliation.Validate());
+
+        if (Reconciliation.Enabled && !Pacs.Enabled)
+        {
+            problems.Add("Gateway:Reconciliation requires Gateway:Pacs to be enabled: it queries the archive through the same endpoint.");
+        }
 
         return problems;
     }
