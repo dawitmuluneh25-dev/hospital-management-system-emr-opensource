@@ -501,10 +501,41 @@ Design points worth keeping:
 - **An unparseable message still gets an ACK** (AR with the reason), because a sender blocked waiting
   for MSA is worse than a sender told why it was refused.
 
-What this slice deliberately does not do: it does not map ADT or ORU to clinical state, because the EMR
-has no `adt` or `reports` endpoint yet (`IntegrationRadiologyController` exposes studies and health
-only). Nor does it send outbound messages, dead-letter, or offer an operator screen. Those are the rest
-of Phase 4.
+That slice stopped at the transport: it did not map ADT or ORU to clinical state, because the EMR had no
+`adt` or `reports` endpoint.
+
+### 8.7 ADT recording, and a defect the harness found (2026-12-20)
+
+`POST api/Integration/Radiology/adt` now exists, service identity gated, and records the message in
+`RAD_INT_MessageLog` — direction `IN`, protocol `HL7v2`, message type `ADT^A08`, deduplicated on MSH-10,
+with the staged payload path kept as the audit reference.
+
+**It deliberately does not touch `PAT_Patient`.** Demographic authority (HIS or EMR) is not a signed
+decision, and overwriting a patient's name from an interface is a clinical-record defect rather than an
+integration one. The response says so in the caller's own payload, not only in a log:
+
+```
+Recorded ADT^A08 (control id SMOKE-ADT-0001). Patient demographics were not changed:
+no decision on demographic authority is signed.
+```
+
+| Check | What ran | Result |
+|---|---|---|
+| Service against real SQL | `RadiologyIntegrationSmokeTest` → `DampheRadIntTest` with `RAD_INT_001..004` applied | **33/33 PASS**, exit 0 — 7 of them new ADT checks |
+| Idempotency | same control id recorded twice | second call returns `Duplicate=true` and the **same** `MessageLogId`; one row in the table |
+| Row shape | read back with `SqlClient` | `Protocol='HL7v2'`, `Status='RECEIVED'`, payload ref retained |
+| Migration | `RAD_INT_004_seed_integration_flags.sql` | applied in 7 batches; version row written; flag present and `0` |
+
+**Defect found and fixed: the viewer-token flag was never seeded.** `RadiologyIntegrationService` calls
+`EnsureEnabled(..., RadiologyFlagKeys.ViewerToken)` before minting and before redeeming a token, but
+`RAD_INT_003` never inserted a `CORE_CFG_Parameters` row for it. A missing row is read as off, so viewer
+tokens were **permanently disabled and could not be switched on by configuration at all** — the Phase 1
+token slice was unreachable in every environment. It surfaced only because `ViewerToken` was added to
+`RadiologyFlagKeys.All` and the harness asserts every key in that list is on. `RAD_INT_004` now seeds
+both `AdtUpdates` and `ViewerToken`; the harness reports 7 of 7 flags.
+
+**Still open, and it is a decision rather than code:** which system owns patient demographics. Until
+somebody signs that, ADT messages are recorded but not applied, and ORU has no report path either.
 
 ---
 

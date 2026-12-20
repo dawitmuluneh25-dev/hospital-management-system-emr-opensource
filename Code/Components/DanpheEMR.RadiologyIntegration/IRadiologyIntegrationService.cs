@@ -103,6 +103,19 @@ namespace DanpheEMR.RadiologyIntegration
         WorkflowStateDto GetWorkflowState(int imagingRequisitionId);
 
         /// <summary>
+        /// Records an inbound ADT message in the interface log, idempotently on the control id.
+        /// </summary>
+        /// <remarks>
+        /// This is the audit half of Phase 4, not the demographic half: it accepts the message and
+        /// writes down what the sender claimed, and deliberately does not touch <c>PAT_Patient</c>.
+        /// Which system owns demographics (HIS or EMR) is an unsigned decision, and overwriting a
+        /// patient's name from an interface is not something to guess at.
+        /// </remarks>
+        /// <param name="message">The message as the gateway read it.</param>
+        /// <param name="actor">Machine caller, or the operator replaying it.</param>
+        AdtResultDto RecordAdt(AdtMessageDto message, RadiologyActor actor);
+
+        /// <summary>
         /// Connectivity and backlog summary for the admin screen and the gateway probe. Never
         /// throws and never gated by a flag: it is the diagnostic that explains a gate.
         /// </summary>

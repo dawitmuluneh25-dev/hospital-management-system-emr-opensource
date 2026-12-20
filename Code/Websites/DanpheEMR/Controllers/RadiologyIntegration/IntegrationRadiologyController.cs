@@ -62,6 +62,22 @@ namespace DanpheEMR.Controllers.RadiologyIntegration
             return Execute(() => _service.RegisterStudy(study, CurrentActor), "RegisterStudy");
         }
 
+        /// <summary>
+        /// Records an inbound ADT message in the interface log. Idempotent on <c>ControlId</c>.
+        /// </summary>
+        /// <param name="message">The message as the gateway read it.</param>
+        /// <remarks>
+        /// This records the message and what the sender claimed about the patient; it does not change
+        /// <c>PAT_Patient</c>. Demographic authority (HIS or EMR) is an unsigned decision, and a wrong
+        /// overwrite of a patient's name is a clinical-record defect, not an integration one.
+        /// </remarks>
+        [HttpPost("adt")]
+        [ServiceIdentity(RequiredScopes = new[] { RadiologyScopes.IntegrationWrite })]
+        public IActionResult RecordAdt([FromBody] AdtMessageDto message)
+        {
+            return Execute(() => _service.RecordAdt(message, CurrentActor), "RecordAdt");
+        }
+
         /// <summary>Reads one index row by study UID.</summary>
         /// <param name="studyInstanceUid">DICOM (0020,000D).</param>
         [HttpGet("studies/{studyInstanceUid}")]

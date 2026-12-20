@@ -37,6 +37,13 @@ namespace DanpheEMR.Contracts.Radiology
         /// </summary>
         public const string ViewerToken = "Radiology.Integration.ViewerToken";
 
+        /// <summary>
+        /// Inbound ADT recording: accepting <c>ADT^A08</c>/<c>A40</c> into the interface log.
+        /// Kept separate from the other writes because a site may want the feed recorded for audit
+        /// before it is ready to act on what the message claims about a patient.
+        /// </summary>
+        public const string AdtUpdates = "Radiology.Integration.AdtUpdates";
+
         /// <summary>Every flag key declared here, for diagnostics and the admin health screen.</summary>
         public static readonly string[] All =
         {
@@ -44,7 +51,9 @@ namespace DanpheEMR.Contracts.Radiology
             StudyRegistration,
             StudyIndexRead,
             UnmatchedQueue,
-            WorkflowState
+            WorkflowState,
+            ViewerToken,
+            AdtUpdates
         };
     }
 }

@@ -88,6 +88,24 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
                     && state.Events.Any(e => e.ActorType == RadiologyConstants.ActorTypeUser),
                     "types=" + string.Join(",", state.Events.Select(e => e.ActorType).Distinct()));
 
+                // Phase 4: an ADT message is recorded in the interface log, not applied to PAT_Patient.
+                AdtResultDto adt = service.RecordAdt(AdtMessage("SMOKE-ADT-0001"), RadiologyActor.Service("radiology-gateway"));
+                Check("ADT message is recorded", adt.Accepted && !adt.Duplicate,
+                    "Accepted=" + adt.Accepted + ", Duplicate=" + adt.Duplicate);
+                Check("ADT record carries a message log id", adt.MessageLogId.HasValue, "MessageLogId=" + adt.MessageLogId);
+                Check("ADT first sight is RECEIVED", adt.Status == "RECEIVED", "Status=" + adt.Status);
+                Check("ADT response states demographics were not changed",
+                    (adt.Message ?? string.Empty).IndexOf("not changed", StringComparison.OrdinalIgnoreCase) >= 0,
+                    adt.Message);
+
+                AdtResultDto adtReplay = service.RecordAdt(AdtMessage("SMOKE-ADT-0001"), RadiologyActor.Service("radiology-gateway"));
+                Check("ADT replay is a duplicate", adtReplay.Duplicate, "Duplicate=" + adtReplay.Duplicate);
+                Check("ADT replay reuses the same row", adtReplay.MessageLogId == adt.MessageLogId,
+                    adtReplay.MessageLogId + " vs " + adt.MessageLogId);
+                Check("ADT is logged as inbound HL7",
+                    MessageLogProtocolOf(connectionString, "SMOKE-ADT-0001") == "HL7v2",
+                    "Protocol=" + MessageLogProtocolOf(connectionString, "SMOKE-ADT-0001"));
+
                 IntegrationHealthDto health = service.GetHealth();
                 Check("health reports a reachable database", health.DatabaseReachable, string.Join("; ", health.Notes));
                 Check("health counts the indexed studies", health.StudyCount >= 2, "StudyCount=" + health.StudyCount);
@@ -158,6 +176,47 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
             catch (RadiologyIntegrationValidationException)
             {
                 Check("invalid UID is rejected", true);
+            }
+        }
+
+        /// <summary>
+        /// An ADT^A08 as the gateway would map it off the wire. The patient id deliberately matches the
+        /// study fixture, so a future demographic-write path would have something real to correlate.
+        /// </summary>
+        private static AdtMessageDto AdtMessage(string controlId)
+        {
+            return new AdtMessageDto
+            {
+                ControlId = controlId,
+                MessageType = "ADT^A08",
+                VersionId = "2.5.1",
+                SendingApplication = "HIS",
+                SendingFacility = "DANPHE_HOSPITAL",
+                PatientId = "P-SMOKE-1",
+                PatientIdIssuer = "DANPHE",
+                PatientName = "DOE^JOHN",
+                BirthDate = "19800101",
+                Sex = "M",
+                ReceivedOn = DateTime.UtcNow,
+                PayloadRef = "smoke://hl7/" + controlId + ".hl7"
+            };
+        }
+
+        /// <summary>Reads back the protocol recorded for a control id, to prove the row reached the table.</summary>
+        private static string MessageLogProtocolOf(string connectionString, string controlId)
+        {
+            using (SqlConnection connection = new SqlConnection(connectionString))
+            {
+                connection.Open();
+
+                using (SqlCommand command = new SqlCommand(
+                    "SELECT TOP 1 Protocol FROM dbo.RAD_INT_MessageLog WHERE ControlId = @controlId ORDER BY MessageLogId DESC",
+                    connection))
+                {
+                    command.Parameters.AddWithValue("@controlId", controlId);
+                    object value = command.ExecuteScalar();
+                    return value == null || value == DBNull.Value ? null : Convert.ToString(value);
+                }
             }
         }
 
@@ -235,6 +294,7 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
                 "DELETE FROM dbo.RAD_INT_StudyLink WHERE StudyIndexId IN (SELECT StudyIndexId FROM dbo.RAD_INT_Study WHERE StudyInstanceUID LIKE '9.9.9.%');" +
                 "DELETE FROM dbo.RAD_INT_UnmatchedStudy WHERE StudyInstanceUID LIKE '9.9.9.%';" +
                 "DELETE FROM dbo.RAD_INT_Study WHERE StudyInstanceUID LIKE '9.9.9.%';" +
+                "DELETE FROM dbo.RAD_INT_MessageLog WHERE ControlId LIKE 'SMOKE-ADT-%';" +
                 "UPDATE dbo.CORE_CFG_Parameters SET ParameterValue = '0' WHERE ParameterGroupName = 'Radiology';");
         }
 

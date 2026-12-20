@@ -34,6 +34,13 @@ namespace DanpheEMR.RadiologyIntegration
     /// </remarks>
     public class RadiologyIntegrationService : IRadiologyIntegrationService
     {
+        // Interface-log vocabulary. Kept as constants because these values are matched by the dedupe
+        // query above: a typo turns a duplicate into a second row rather than an error.
+        private const string MessageDirectionInbound = "IN";
+        private const string MessageProtocolHl7 = "HL7v2";
+        private const string MessageStatusReceived = "RECEIVED";
+        private const string MessageStatusFailed = "FAILED";
+
         private readonly string _connectionString;
         private readonly bool _auditEnabled;
 
@@ -421,6 +428,83 @@ namespace DanpheEMR.RadiologyIntegration
                 }));
 
                 return state;
+            }
+        }
+
+        /// <inheritdoc />
+        public AdtResultDto RecordAdt(AdtMessageDto message, RadiologyActor actor)
+        {
+            if (message == null)
+            {
+                throw new RadiologyIntegrationValidationException("An ADT message is required.");
+            }
+
+            string controlId = (message.ControlId ?? string.Empty).Trim();
+            if (controlId.Length == 0)
+            {
+                throw new RadiologyIntegrationValidationException("ControlId (MSH-10) is required.");
+            }
+
+            string messageType = (message.MessageType ?? string.Empty).Trim();
+            if (messageType.Length == 0)
+            {
+                throw new RadiologyIntegrationValidationException("MessageType (MSH-9) is required.");
+            }
+
+            actor = actor ?? RadiologyActor.System();
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                EnsureEnabled(db, RadiologyFlagKeys.AdtUpdates);
+
+                // Idempotent on the control id: a retransmission after a timeout is the same message.
+                RadiologyIntegrationMessageLog existing = db.MessageLog
+                    .FirstOrDefault(m => m.Protocol == MessageProtocolHl7 && m.ControlId == controlId);
+
+                if (existing != null)
+                {
+                    return new AdtResultDto
+                    {
+                        Accepted = existing.Status != MessageStatusFailed,
+                        Duplicate = true,
+                        MessageLogId = existing.MessageLogId,
+                        Status = existing.Status,
+                        Message = "Control id " + controlId + " was already recorded (" + existing.Status +
+                                  "); nothing new was written."
+                    };
+                }
+
+                DateTime now = DateTime.UtcNow;
+
+                RadiologyIntegrationMessageLog row = new RadiologyIntegrationMessageLog
+                {
+                    Direction = MessageDirectionInbound,
+                    Protocol = MessageProtocolHl7,
+                    MessageType = messageType,
+                    ControlId = controlId,
+                    PayloadRef = Trim(message.PayloadRef, 512),
+                    Status = MessageStatusReceived,
+                    AttemptCount = 0,
+                    FirstSeenOn = now,
+                    LastAttemptOn = now,
+                    CreatedBy = actor.Id,
+                    CreatedOn = now
+                };
+
+                db.MessageLog.Add(row);
+                db.SaveChanges();
+
+                return new AdtResultDto
+                {
+                    Accepted = true,
+                    Duplicate = false,
+                    MessageLogId = row.MessageLogId,
+                    Status = row.Status,
+                    // Stating the limit in the response, not only in the log: a caller that assumes
+                    // demographics were applied would be wrong about a patient's record.
+                    Message = "Recorded " + messageType + " (control id " + controlId + "). " +
+                              "Patient demographics were not changed: no decision on demographic authority is signed."
+                };
             }
         }
 
