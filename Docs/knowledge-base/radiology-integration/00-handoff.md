@@ -560,8 +560,11 @@ only logs and echoes the envelope, because hosting the net461 EMR needs IIS. The
 contract** is proven separately against real SQL (§8.7, 33/33). Each half has real evidence; the seam
 between them is a stand-in until the EMR is hosted.
 
-Unhandled types are marked `IGNORED` with the message type, not retried forever — that is what ORU will
-do until a report path exists.
+Unhandled types used to be staged, acknowledged `AA`, then marked `IGNORED` — which told a RIS that its
+result had been accepted while no report row was ever created. Since 2026-12-21 the listener refuses any
+type it has no handler for **before** staging, with `MSA|AE|<control id>|<reason>` naming the type, so the
+sender keeps the message. `AE` rather than `AR` because the retry becomes meaningful once Phase 4b exists.
+The `IGNORED` marker remains only as a backstop for a file placed in the staging directory by hand.
 
 ### 8.9 Outbound result delivery: ORU^R01 to the RIS (2026-12-20)
 

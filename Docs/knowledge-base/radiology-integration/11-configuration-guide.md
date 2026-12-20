@@ -328,9 +328,21 @@ What the listener answers:
 | Situation | ACK | Stored |
 |---|---|---|
 | Parsed and written to disk | `MSA\|AA\|<control id>` | Yes |
+| Parsed, but **no handler for the message type** (ORU, ORM) | `MSA\|AE\|<control id>\|<reason>` | No — refused before staging |
 | Parsed but could not be stored | `MSA\|AE\|<control id>\|<reason>` | No — the sender keeps it |
 | Not parseable (no MSH, no MSH-9, no MSH-10) | `MSA\|AR\|\|<reason>` | No |
 | Framing broken or message truncated | none; the connection is closed | No |
+
+The third row exists because of what the old behaviour cost. Until Phase 4 closure, an `ORU^R01` was
+written to disk, acknowledged `AA`, and then marked `IGNORED` by the sweep — the RIS was told its result had
+been accepted and was entitled to forget it, while no report row was ever created. Only ADT has a handler,
+so anything else is now answered `AE` with the type named in MSA-3, and nothing is stored. `AE` rather than
+`AR` because a retry should still be possible once Phase 4b exists; `AR` would tell the sender to give up.
+
+Verified against `hl7snd` on 2026-12-21: an `ORU^R01` returns
+`MSA|AE|PROBE-ORU-1|Message type ORU^R01 is not accepted by this gateway yet; no result path exists (Phase 4b).`
+and leaves nothing in the staging directory; the `ADT^A08` sent immediately afterwards still returns `MSA|AA|PROBE-ADT-1`
+and is staged.
 
 Lab run, with the third-party sender from the dcm4che toolkit:
 

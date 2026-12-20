@@ -171,7 +171,8 @@ internal sealed class MllpListener : BackgroundService
     }
 
     /// <summary>Stages the message and returns the acknowledgement text to send.</summary>
-    private async Task<string> HandleMessageAsync(string raw, string peer, CancellationToken cancellationToken)
+    /// <remarks>Internal rather than private so the acknowledgement rules can be tested without a socket.</remarks>
+    internal async Task<string> HandleMessageAsync(string raw, string peer, CancellationToken cancellationToken)
     {
         Hl7Options hl7 = _options.Value.Hl7;
         DateTime now = _clock.GetUtcNow().UtcDateTime;
@@ -181,6 +182,28 @@ internal sealed class MllpListener : BackgroundService
             _state.RecordNak(error!);
             _logger.LogWarning("Refused an HL7 message from {Peer}: {Reason}", peer, error);
             return Hl7Ack.BuildAck(null, Hl7Ack.ApplicationReject, error, hl7, now);
+        }
+
+        // A message type with no handler is refused, not stored-and-accepted.
+        //
+        // Until this check existed, an ORU^R01 was staged, acknowledged AA, and then marked IGNORED by
+        // the registration sweep: the RIS was told its result had been accepted and was entitled to
+        // forget it, while no report row was ever created. AE says "understood, not processed, keep it"
+        // - which is true, and which is what makes the result survive until Phase 4b can act on it.
+        // AR would be wrong here: it tells the sender to stop retrying.
+        if (!Hl7AdtMapper.IsAdt(message!))
+        {
+            string reason = "Message type " + message!.MessageType
+                + " is not accepted by this gateway yet; no result path exists (Phase 4b).";
+
+            _state.RecordNak(reason);
+            _logger.LogWarning(
+                "Refused HL7 {MessageType} control id {ControlId} from {Peer}: no handler for it yet.",
+                message.MessageType,
+                message.ControlId,
+                peer);
+
+            return Hl7Ack.BuildAck(message, Hl7Ack.ApplicationError, reason, hl7, now);
         }
 
         try

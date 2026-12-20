@@ -65,8 +65,14 @@ on-premise.
 
 ### 2.0 Two questions the code deliberately refuses to answer
 
-These are not Phase 0 decisions and no one has signed them. They are recorded here because the build now
-stops at each one, and a reader who finds "no open decisions" would reasonably assume otherwise.
+These are not Phase 0 decisions. They are recorded here because the build stops at each one, and a reader
+who finds "no open decisions" would reasonably assume otherwise.
+
+**Direction taken 2026-12-21** (project owner, recorded in `Docs/Radiology-Integration-Phase-4-Closure-Decision.md`
+§8): **Q1 — the EMR is authoritative, inbound ADT is recorded and never applied**; **Q2 — the EMR owns report
+status, an external result lands as preliminary and a radiologist signs it**. Neither is a signature: the
+authority for Q1 is administration and for Q2 is the radiology head, and no named approver has acted yet, so
+both rows below still describe what the code does rather than what is decided of record.
 
 | # | Question | What the code does meanwhile | Where it stops |
 |---|---|---|---|

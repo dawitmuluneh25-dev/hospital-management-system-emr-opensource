@@ -153,7 +153,9 @@ public sealed class Hl7RegistrationService : BackgroundService
 
         if (!Hl7AdtMapper.IsAdt(message!))
         {
-            // Stored and acknowledged, but no handler exists yet for this message type (ORU, ORM).
+            // Backstop only: the listener now refuses a type it has no handler for with AE before staging,
+            // so a file reaching this branch was placed here by an operator or by an older version. Mark it
+            // rather than retrying it forever.
             await WriteMarkerAsync(
                 path,
                 new { status = "IGNORED", reason = "no handler for " + message!.MessageType + " yet", at = DateTime.UtcNow },
