@@ -625,6 +625,33 @@ cleartext on loopback — no certificate path has been run against a peer yet.
 
 ---
 
+### 8.10 Inbound external results: the storage half of Phase 4b (2026-12-21)
+
+An external result can now be recorded against its order as a revision. What exists is the EMR half:
+contract (ReportIntakeDto), table (RAD_INT_InboundReport), service (RecordReport) and endpoint
+(POST api/Integration/Radiology/reports), gated by Radiology.Integration.ReportIntake.
+
+**The finding that shaped it.** RAD_PatientImagingReport declares ImagingRequisitionId as both its
+key and a foreign key to the requisition, so by construction there is one report per order. Versioned
+corrections — the form the owner chose — cannot be represented there, and altering a legacy table is
+outside the add-only scope. Revisions therefore live in their own table, and the legacy row remains the
+current view.
+
+**What this deliberately stops short of.** Nothing writes RAD_PatientImagingReport. Recording and
+displaying are separate changes, and the projection needs the status vocabulary the legacy report screen
+uses, which cannot be derived from the repository. So an external result is stored, deduplicated and
+auditable, but it does not yet appear in the legacy report view — and it is not yet a "signed report
+row" in the plan's sense.
+
+**Consequence for the listener.** ORU^R01 is still answered AE at the MLLP listener (§8.8), because
+the gateway cannot parse one yet. The refusal stays correct until the parsing half lands: a sender that is
+told AE keeps the message, which is exactly what should happen while the path is half-built.
+
+**Proven against real SQL**, not a stub: 6 new harness checks (56 total) — revision 1 recorded, a retried
+control id is idempotent and writes nothing, a new control id becomes revision 2, an accession naming no
+requisition is refused, and an empty body is refused.
+
+---
 ## 9. Integration prerequisites
 
 ### 9.1 Blocking decisions (human authority)

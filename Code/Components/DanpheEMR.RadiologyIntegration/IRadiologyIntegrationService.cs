@@ -153,6 +153,19 @@ namespace DanpheEMR.RadiologyIntegration
         OutboxOutcomeResultDto RequeueOutbox(long outboxId, RadiologyActor actor);
 
         /// <summary>
+        /// Records an external result revision against the order its accession names.
+        /// </summary>
+        /// <remarks>
+        /// Idempotent on the source message's control id, so a retried ORU writes nothing while a
+        /// corrected result — which carries a new control id — becomes the next revision. The legacy
+        /// report row is not modified: revisions live in their own table, because that row is one per
+        /// requisition and cannot hold a sequence.
+        /// </remarks>
+        /// <param name="report">Result as the gateway parsed it.</param>
+        /// <param name="actor">Who or what is recording it.</param>
+        ReportIntakeResultDto RecordReport(ReportIntakeDto report, RadiologyActor actor);
+
+        /// <summary>
         /// Connectivity and backlog summary for the admin screen and the gateway probe. Never
         /// throws and never gated by a flag: it is the diagnostic that explains a gate.
         /// </summary>

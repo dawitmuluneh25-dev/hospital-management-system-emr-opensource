@@ -389,6 +389,31 @@ not a written frame, not `AE`, and not an acknowledgement that echoes a differen
 id is the outbox row's idempotency key, sanitised once and used for both the header and the check, so a
 retry is recognisably the same message rather than a new result.
 
+### 3.11 Inbound external results (Radiology.Integration.ReportIntake)
+
+Phase 4b's storage half. An external result is recorded as a **revision** in RAD_INT_InboundReport,
+gated by its own flag, and exposed as POST api/Integration/Radiology/reports.
+
+| Field | Meaning |
+|---|---|
+| AccessionNumber | The order it answers, RAD-{id}; anything that does not name a real requisition is refused |
+| ReportStatus | F, P or C as the sender asserted it. Never inferred, never defaulted to F |
+| ReportText | The body, plain text. Attachments are out of scope until a storage decision exists |
+| SourceControlId | The ORU's MSH-10. Uniquely indexed, which is what makes a retry idempotent and a correction a new revision |
+
+**Why revisions live in a new table.** RAD_PatientImagingReport has ImagingRequisitionId as both its
+key and a foreign key to the requisition, so it holds exactly one report per order. A corrected result
+must not overwrite a signed one, and altering a legacy table is outside the add-only scope, so revisions
+are stored separately and the legacy row remains the current view.
+
+**What this endpoint deliberately does not do.** It does not write RAD_PatientImagingReport. Recording
+and displaying are separate changes: the projection needs the status vocabulary the legacy report screen
+actually uses, which is not derivable from the repository. Until that change lands, an external result is
+stored and auditable but does not appear in the legacy report view.
+
+Apply RAD_INT_006_inbound_report.sql (table and indexes) and RAD_INT_007_seed_report_intake_flag.sql
+(the flag, seeded off).
+
 **Retry schedule.** The EMR owns it: attempts 1, 2, 4, 8, 16, 32 then every 60 minutes, stored in
 `NextAttemptOn`. It is capped at an hour rather than the plan's 24 because a result a day late has no
 clinical value — parking it as `DEAD_LETTER`, where an operator sees it, is more honest than retrying

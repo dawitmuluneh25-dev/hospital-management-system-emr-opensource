@@ -46,6 +46,7 @@ namespace DanpheEMR.RadiologyIntegration
         // are what the row stores afterwards. They are deliberately not the same set: RETRY stores
         // as PENDING, because "retry" is an instruction and "pending" is a state.
         private const string PayloadTypeOruR01 = "ORU_R01";
+        private const int MaxReportTextLength = 200000;
         private const string DefaultDestination = "RIS";
         private const string VerdictSent = "SENT";
         private const string VerdictRetry = "RETRY";
@@ -833,6 +834,124 @@ namespace DanpheEMR.RadiologyIntegration
         }
 
         /// <inheritdoc />
+        public ReportIntakeResultDto RecordReport(ReportIntakeDto report, RadiologyActor actor)
+        {
+            if (report == null)
+            {
+                throw new RadiologyIntegrationValidationException("A report payload is required.");
+            }
+
+            string controlId = (report.SourceControlId ?? string.Empty).Trim();
+            if (controlId.Length == 0)
+            {
+                throw new RadiologyIntegrationValidationException(
+                    "SourceControlId is required: it is what makes a retried result idempotent rather than a new revision.");
+            }
+
+            if (controlId.Length > 200)
+            {
+                throw new RadiologyIntegrationValidationException("SourceControlId must be at most 200 characters.");
+            }
+
+            string status = NormaliseReportStatus(report.ReportStatus);
+            if (status == null)
+            {
+                throw new RadiologyIntegrationValidationException(
+                    "ReportStatus must be F, P or C (found '" + (report.ReportStatus ?? "null") + "').");
+            }
+
+            string text = (report.ReportText ?? string.Empty).Trim();
+            if (text.Length == 0)
+            {
+                throw new RadiologyIntegrationValidationException(
+                    "ReportText is empty: a result with no body is not a result, and storing it would show an empty signed report.");
+            }
+
+            if (text.Length > MaxReportTextLength)
+            {
+                throw new RadiologyIntegrationValidationException(
+                    "ReportText exceeds " + MaxReportTextLength + " characters.");
+            }
+
+            actor = actor ?? RadiologyActor.System();
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                using (DbContextTransaction tx = db.Database.BeginTransaction())
+                {
+                    try
+                    {
+                        EnsureEnabled(db, RadiologyFlagKeys.ReportIntake);
+                        ApplyAuditActor(db, actor);
+
+                        RadiologyInboundReport existing = db.InboundReports
+                            .FirstOrDefault(r => r.SourceControlId == controlId);
+
+                        if (existing != null)
+                        {
+                            tx.Commit();
+                            return new ReportIntakeResultDto
+                            {
+                                InboundReportId = existing.InboundReportId,
+                                ImagingRequisitionId = existing.ImagingRequisitionId,
+                                RevisionNumber = existing.RevisionNumber,
+                                Duplicate = true,
+                                Status = existing.ReportStatus,
+                                Message = "Control id was already recorded as revision "
+                                    + existing.RevisionNumber + "; nothing was written."
+                            };
+                        }
+
+                        int requisitionId = ResolveRequisitionForReport(db, report.AccessionNumber);
+
+                        int previous = db.InboundReports
+                            .Where(r => r.ImagingRequisitionId == requisitionId)
+                            .Select(r => (int?)r.RevisionNumber)
+                            .Max() ?? 0;
+
+                        DateTime now = DateTime.UtcNow;
+
+                        RadiologyInboundReport row = new RadiologyInboundReport
+                        {
+                            ImagingRequisitionId = requisitionId,
+                            AccessionNumber = Trim(report.AccessionNumber, 64),
+                            StudyInstanceUID = Trim(report.StudyInstanceUID, 64),
+                            ReportStatus = status,
+                            ReportText = text,
+                            SignedOn = NormaliseToUtc(report.SignedOn),
+                            SourceControlId = controlId,
+                            SourceApplication = Trim(report.SourceApplication, 180),
+                            SourceFacility = Trim(report.SourceFacility, 180),
+                            RevisionNumber = previous + 1,
+                            ReceivedOn = now,
+                            CreatedBy = actor.Id > 0 ? actor.Id : (int?)null
+                        };
+
+                        db.InboundReports.Add(row);
+                        db.SaveChanges();
+                        tx.Commit();
+
+                        return new ReportIntakeResultDto
+                        {
+                            InboundReportId = row.InboundReportId,
+                            ImagingRequisitionId = requisitionId,
+                            RevisionNumber = row.RevisionNumber,
+                            Duplicate = false,
+                            Status = row.ReportStatus,
+                            Message = "Revision " + row.RevisionNumber + " recorded against requisition "
+                                + requisitionId + "; the legacy report row was not modified."
+                        };
+                    }
+                    catch
+                    {
+                        tx.Rollback();
+                        throw;
+                    }
+                }
+            }
+        }
+
+        /// <inheritdoc />
         public IntegrationHealthDto GetHealth()
         {
             IntegrationHealthDto health = new IntegrationHealthDto
@@ -1307,6 +1426,39 @@ namespace DanpheEMR.RadiologyIntegration
                 AttemptCount = row.AttemptCount,
                 NextAttemptOn = row.NextAttemptOn
             };
+        }
+
+        /// <summary>
+        /// Resolves the order an inbound result answers, refusing anything it cannot verify.
+        /// </summary>
+        /// <remarks>
+        /// The same rule as study registration: only an accession of the form <c>RAD-{id}</c> that names a
+        /// requisition which actually exists is trusted. A result filed against a guessed order is worse
+        /// than one refused, because it silently attaches a radiologist's words to the wrong patient.
+        /// </remarks>
+        private static int ResolveRequisitionForReport(RadiologyIntegrationDbContext db, string accession)
+        {
+            string value = (accession ?? string.Empty).Trim();
+
+            if (value.Length == 0)
+            {
+                throw new RadiologyIntegrationValidationException(
+                    "AccessionNumber is required: it names the order this result answers.");
+            }
+
+            if (value.StartsWith(RadiologyConstants.AccessionPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                string digits = value.Substring(RadiologyConstants.AccessionPrefix.Length);
+                if (int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed)
+                    && RequisitionExists(db, parsed))
+                {
+                    return parsed;
+                }
+            }
+
+            throw new RadiologyIntegrationValidationException(
+                "Accession '" + value + "' does not name an existing requisition (expected "
+                + RadiologyConstants.AccessionPrefix + "{id}). A result filed against a guessed order is worse than one refused.");
         }
 
         private static DateTime? NormaliseToUtc(DateTime? value)

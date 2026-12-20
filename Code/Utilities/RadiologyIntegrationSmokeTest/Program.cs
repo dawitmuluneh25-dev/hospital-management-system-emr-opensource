@@ -186,6 +186,50 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
                     Check("a delivered result cannot be replayed", refused, "requeue did not refuse");
                 }
 
+                // Phase 4b: an external result becomes a revision against its order, never an overwrite.
+                RadiologyActor gateway = RadiologyActor.Service("radiology-gateway");
+
+                ReportIntakeResultDto first = service.RecordReport(ReportFor("RAD-00000001", "SMOKE-ORU-1", "Initial read."), gateway);
+                Check("external report is recorded as revision 1",
+                    !first.Duplicate && first.RevisionNumber == 1 && first.ImagingRequisitionId == RequisitionId,
+                    first.Message);
+
+                ReportIntakeResultDto retried = service.RecordReport(ReportFor("RAD-00000001", "SMOKE-ORU-1", "Initial read."), gateway);
+                Check("a retried result is idempotent on its control id",
+                    retried.Duplicate && retried.InboundReportId == first.InboundReportId,
+                    retried.Message);
+
+                ReportIntakeResultDto corrected = service.RecordReport(ReportFor("RAD-00000001", "SMOKE-ORU-2", "Corrected: small effusion."), gateway);
+                Check("a corrected result becomes the next revision",
+                    !corrected.Duplicate && corrected.RevisionNumber == 2,
+                    corrected.Message);
+
+                bool refusedUnknownOrder;
+                try
+                {
+                    service.RecordReport(ReportFor("RAD-00099999", "SMOKE-ORU-3", "Body."), gateway);
+                    refusedUnknownOrder = false;
+                }
+                catch (RadiologyIntegrationValidationException)
+                {
+                    refusedUnknownOrder = true;
+                }
+
+                Check("a result for an order that does not exist is refused", refusedUnknownOrder, "no row written");
+
+                bool refusedEmptyBody;
+                try
+                {
+                    service.RecordReport(ReportFor("RAD-00000001", "SMOKE-ORU-4", "   "), gateway);
+                    refusedEmptyBody = false;
+                }
+                catch (RadiologyIntegrationValidationException)
+                {
+                    refusedEmptyBody = true;
+                }
+
+                Check("a result with no body is refused", refusedEmptyBody, "no empty report stored");
+
                 IntegrationHealthDto health = service.GetHealth();
                 Check("health reports a reachable database", health.DatabaseReachable, string.Join("; ", health.Notes));
                 Check("health counts the indexed studies", health.StudyCount >= 2, "StudyCount=" + health.StudyCount);
@@ -355,6 +399,24 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
             }
         }
 
+        /// <summary>
+        /// An inbound ORU^R01 payload as the gateway would hand it over: text body, status as the RIS
+        /// asserted it (P for preliminary - the EMR owns the signature), and the MSH-10 that dedupes it.
+        /// </summary>
+        private static ReportIntakeDto ReportFor(string accession, string controlId, string text)
+        {
+            return new ReportIntakeDto
+            {
+                AccessionNumber = accession,
+                StudyInstanceUID = "9.9.9.9",
+                ReportStatus = "P",
+                ReportText = text,
+                SignedOn = new DateTime(2026, 12, 21, 9, 0, 0, DateTimeKind.Utc),
+                SourceControlId = controlId,
+                SourceApplication = "SMOKE_RIS",
+                SourceFacility = "SMOKE"
+            };
+        }
         private static StudyRegistrationDto MatchedStudy(int seriesCount = 1)
         {
             return new StudyRegistrationDto
@@ -430,6 +492,7 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
                 "DELETE FROM dbo.RAD_INT_UnmatchedStudy WHERE StudyInstanceUID LIKE '9.9.9.%';" +
                 "DELETE FROM dbo.RAD_INT_Study WHERE StudyInstanceUID LIKE '9.9.9.%';" +
                 "DELETE FROM dbo.RAD_INT_MessageLog WHERE ControlId LIKE 'SMOKE-ADT-%';" +
+                "DELETE FROM dbo.RAD_INT_InboundReport WHERE SourceControlId LIKE 'SMOKE-ORU-%';" +
                 "DELETE FROM dbo.RAD_INT_Outbox WHERE IdempotencyKey LIKE '%SMOKE-ORU%';" +
                 "UPDATE dbo.CORE_CFG_Parameters SET ParameterValue = '0' WHERE ParameterGroupName = 'Radiology';");
         }

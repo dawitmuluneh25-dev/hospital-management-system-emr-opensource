@@ -52,6 +52,13 @@ namespace DanpheEMR.Contracts.Radiology
         /// </summary>
         public const string ResultDelivery = "Radiology.Integration.ResultDelivery";
 
+        /// <summary>
+        /// Inbound external results: recording an ORU^R01 revision against a requisition.
+        /// Separate from <see cref="ResultDelivery"/>, which is the outbound direction, because a site may
+        /// want to send results long before it is willing to let a vendor system write into its reports.
+        /// </summary>
+        public const string ReportIntake = "Radiology.Integration.ReportIntake";
+
         /// <summary>Every flag key declared here, for diagnostics and the admin health screen.</summary>
         public static readonly string[] All =
         {
@@ -62,7 +69,8 @@ namespace DanpheEMR.Contracts.Radiology
             WorkflowState,
             ViewerToken,
             AdtUpdates,
-            ResultDelivery
+            ResultDelivery,
+            ReportIntake
         };
     }
 }

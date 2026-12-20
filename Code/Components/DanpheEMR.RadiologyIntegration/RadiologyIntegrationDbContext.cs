@@ -57,6 +57,9 @@ namespace DanpheEMR.RadiologyIntegration
         /// <summary>Poison messages awaiting operator replay.</summary>
         public DbSet<RadiologyIntegrationDeadLetter> DeadLetters { get; set; }
 
+        /// <summary>Received revisions of external results, one row per ORU^R01 that was not a duplicate.</summary>
+        public DbSet<RadiologyInboundReport> InboundReports { get; set; }
+
         /// <summary>Applied incremental-script registry.</summary>
         public DbSet<RadiologyIntegrationSchemaVersion> SchemaVersions { get; set; }
 
@@ -107,6 +110,7 @@ namespace DanpheEMR.RadiologyIntegration
             modelBuilder.Entity<RadiologyIntegrationViewerToken>().ToTable("RAD_INT_ViewerToken");
             modelBuilder.Entity<RadiologyIntegrationEndpoint>().ToTable("RAD_INT_Endpoint");
             modelBuilder.Entity<RadiologyIntegrationDeadLetter>().ToTable("RAD_INT_DeadLetter");
+            modelBuilder.Entity<RadiologyInboundReport>().ToTable("RAD_INT_InboundReport");
             modelBuilder.Entity<RadiologyIntegrationSchemaVersion>().ToTable("RAD_INT_SchemaVersion");
             modelBuilder.Entity<RadiologyIntegrationCfgParameter>().ToTable("CORE_CFG_Parameters");
 

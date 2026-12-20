@@ -79,6 +79,23 @@ namespace DanpheEMR.Controllers.RadiologyIntegration
         }
 
         /// <summary>
+        /// Records an inbound external result (ORU^R01) as a revision against its order.
+        /// </summary>
+        /// <param name="report">The result as the gateway read it.</param>
+        /// <remarks>
+        /// Revisions are stored in <c>RAD_INT_InboundReport</c>, not in the legacy report row: that table
+        /// is one row per requisition and cannot hold a sequence, and altering it is out of scope. The
+        /// legacy row is left untouched by this endpoint, so an external result is recorded but not yet
+        /// displayed — the projection is a separate, reviewable change.
+        /// </remarks>
+        [HttpPost("reports")]
+        [ServiceIdentity(RequiredScopes = new[] { RadiologyScopes.IntegrationWrite })]
+        public IActionResult RecordReport([FromBody] ReportIntakeDto report)
+        {
+            return Execute(() => _service.RecordReport(report, CurrentActor), "RecordReport");
+        }
+
+        /// <summary>
         /// Queues a result for delivery to the RIS/HIS. Idempotent per report version.
         /// </summary>
         /// <param name="result">The result to deliver.</param>

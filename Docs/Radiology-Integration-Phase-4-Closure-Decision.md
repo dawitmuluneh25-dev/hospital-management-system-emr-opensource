@@ -155,16 +155,33 @@ These are **not** part of the recommendation. Each is independent; none is requi
 
 ## 6. Sign-off
 
-Suggested approvers, by the authority each decision needs — these are roles, not signatures.
+**This block is signed by hand, on paper or in an e-signature tool. It is not, and must not be, filled in
+on someone's behalf.** An approval record that a machine wrote is worth nothing: the whole point of naming
+an approver is that a specific person, with that authority, read this and agreed. No signature below is
+recorded until the named individual puts their name to it.
 
-| Field | Recommended | Authority needed |
-|---|---|---|
-| D9 (scope acceptance) | Dereje Welde (radiology head) + Fitsum G (IT lead) | Owns the clinical claim and the deployment claim respectively |
-| Required Action 2 (Q1) | Dawit K (administration) | Patient demographic authority |
-| Required Action 3 (Q2) | Dereje Welde (radiology head) | Who may finalise a report |
-| Required Action 5 | Fitsum G (IT lead) | Operational ownership |
-| Date | | |
-| Conditions accepted / varied | | |
+| # | What is being signed | Who signs | Name (print) | Signature | Date |
+|---|---|---|---|---|---|
+| 1 | D9 — accept Phase 4a, re-scope Phase 4b (§3) | Radiology head | | | |
+| 2 | D9 — deployment scope and Required Action 5 (queue ownership) (§3) | IT lead | | | |
+| 3 | Q1 / D10 — demographic authority: EMR authoritative, ADT records only (§8) | Administration | | | |
+| 4 | Q2 / D11 — report-status ownership: EMR owns status, external arrives preliminary (§8) | Radiology head | | | |
+| 5 | Conditions accepted, or varied as noted below (§3.4) | IT lead | | | |
+
+Variations and conditions recorded by the signatories:
+
+```
+(leave blank; each signatory writes any variation here before signing)
+```
+
+### 6.1 Status of this document
+
+| Item | State |
+|---|---|
+| Direction on all nine decisions | **Recorded 2026-12-21**, project owner, interactively (§8) |
+| Action 1 (ORU/ORM fail-closed) | **Implemented, proven against `hl7snd`, and pushed** |
+| Named-approver signatures | **Outstanding.** Rows 1–5 above are blank by design |
+| Effect of the directions until signed | The build may proceed on the direction recorded in §8; the *decision of record* remains unsigned, so nothing here may be quoted as an approval by the radiology head, IT lead or administration |
 
 ---
 
