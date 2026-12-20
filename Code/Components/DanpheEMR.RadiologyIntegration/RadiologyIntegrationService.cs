@@ -151,6 +151,128 @@ namespace DanpheEMR.RadiologyIntegration
         }
 
         /// <inheritdoc />
+        public ViewerTokenDto IssueViewerToken(
+            string studyInstanceUid,
+            int userId,
+            string issuerIp,
+            int ttlMinutes,
+            string signingKey)
+        {
+            if (string.IsNullOrWhiteSpace(studyInstanceUid))
+            {
+                throw new ArgumentException("A study instance UID is required.", nameof(studyInstanceUid));
+            }
+
+            if (userId <= 0)
+            {
+                throw new ArgumentException("A user is required to issue a viewer token.", nameof(userId));
+            }
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                EnsureEnabled(db, RadiologyFlagKeys.ViewerToken);
+
+                // Only indexed studies get tokens. Issuing one for an unknown UID would create a
+                // credential for a study the EMR cannot vouch for.
+                RadiologyIntegrationStudy study = db.Studies
+                    .AsNoTracking()
+                    .FirstOrDefault(s => s.StudyInstanceUID == studyInstanceUid);
+
+                if (study == null)
+                {
+                    throw new InvalidOperationException(
+                        "Study '" + studyInstanceUid + "' is not in the index, so no viewer token can be issued.");
+                }
+
+                DateTime now = DateTime.UtcNow;
+                Guid jti = Guid.NewGuid();
+                int minutes = ViewerAccessTokenCodec.ClampLifetime(ttlMinutes);
+
+                string token = ViewerAccessTokenCodec.Create(jti, userId, studyInstanceUid, now, minutes, signingKey);
+
+                db.ViewerTokens.Add(new RadiologyIntegrationViewerToken
+                {
+                    Jti = jti,
+                    UserId = userId,
+                    StudyInstanceUID = studyInstanceUid,
+                    IssuedOn = now,
+                    ExpiresOn = now.AddMinutes(minutes),
+                    ConsumedOn = null,
+                    IssuerIp = Trim(issuerIp, 45),
+                    CreatedBy = userId,
+                    CreatedOn = now
+                });
+
+                db.SaveChanges();
+
+                return new ViewerTokenDto
+                {
+                    Token = token,
+                    Jti = jti,
+                    StudyInstanceUID = studyInstanceUid,
+                    IssuedOn = now,
+                    ExpiresOn = now.AddMinutes(minutes)
+                };
+            }
+        }
+
+        /// <inheritdoc />
+        public ViewerTokenRedemptionDto RedeemViewerToken(
+            string token,
+            string studyInstanceUid,
+            string signingKey,
+            DateTime nowUtc)
+        {
+            ViewerAccessTokenResult verification =
+                ViewerAccessTokenCodec.Verify(token, signingKey, studyInstanceUid, nowUtc);
+
+            if (!verification.IsValid)
+            {
+                return Rejected(verification.Failure);
+            }
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                EnsureEnabled(db, RadiologyFlagKeys.ViewerToken);
+
+                // Single use is enforced by the update, not by a read-then-write: two concurrent
+                // requests for the same grant must not both succeed, and only the database can
+                // arbitrate that.
+                int affected = db.Database.ExecuteSqlCommand(
+                    "UPDATE RAD_INT_ViewerToken SET ConsumedOn = @p0 " +
+                    "WHERE Jti = @p1 AND ConsumedOn IS NULL AND ExpiresOn >= @p0",
+                    nowUtc,
+                    verification.Jti);
+
+                if (affected == 0)
+                {
+                    RadiologyIntegrationViewerToken existing = db.ViewerTokens
+                        .AsNoTracking()
+                        .FirstOrDefault(t => t.Jti == verification.Jti);
+
+                    return Rejected(existing == null
+                        ? "The token is not on record."
+                        : existing.ConsumedOn.HasValue
+                            ? "The token has already been used."
+                            : "The token has expired.");
+                }
+
+                return new ViewerTokenRedemptionDto
+                {
+                    Accepted = true,
+                    StudyInstanceUID = verification.StudyInstanceUid,
+                    UserId = verification.UserId,
+                    Jti = verification.Jti
+                };
+            }
+        }
+
+        private static ViewerTokenRedemptionDto Rejected(string reason)
+        {
+            return new ViewerTokenRedemptionDto { Accepted = false, Reason = reason };
+        }
+
+        /// <inheritdoc />
         public IList<UnmatchedStudyDto> GetUnmatched(int take)
         {
             int pageSize = take < 1 ? 50 : (take > 200 ? 200 : take);

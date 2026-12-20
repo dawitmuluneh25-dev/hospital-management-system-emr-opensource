@@ -30,6 +30,13 @@ namespace DanpheEMR.Contracts.Radiology
         /// <summary>Gates the workflow state/history read used by the operator screen.</summary>
         public const string WorkflowState = "Radiology.Integration.WorkflowState";
 
+        /// <summary>
+        /// Study-scoped viewer tokens: minting a short-lived grant and consuming it on first use.
+        /// Separate from <see cref="StudyIndexRead"/> because issuing a token is a write, and because
+        /// a site may want to read the index without yet opening images through the integration.
+        /// </summary>
+        public const string ViewerToken = "Radiology.Integration.ViewerToken";
+
         /// <summary>Every flag key declared here, for diagnostics and the admin health screen.</summary>
         public static readonly string[] All =
         {

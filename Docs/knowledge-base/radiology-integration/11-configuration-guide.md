@@ -204,3 +204,31 @@ requests it intends to send. Two bugs came out of building it, both worth rememb
 
 Results are matched to proposals by presentation context ID, never by position: a peer may answer in
 any order, and positional matching silently attributes one SOP class's verdict to another.
+### 3.5 Viewer tokens (Phase 3 slice, built early)
+
+`RAD_INT_ViewerToken` existed as a table; nothing minted or consumed it. It now has a codec and the
+storage half of the flow: `IssueViewerToken` (verify the study is indexed, sign, record) and
+`RedeemViewerToken` (verify signature, window and study scope, then consume). Flag:
+`Radiology.Integration.ViewerToken`, default `'0'`.
+
+**The token is deliberately not a JWT.** Both ends are ours, and a JWT library would mean two
+different implementations across the net461 EMR and the .NET 8 gateway — the same class of bug that
+already cost a day when JWT 5.1.4 remapped the `sub` claim and every valid service token was rejected.
+One hand-written HMAC-SHA256 over a compact payload cannot disagree with itself across target
+frameworks, and needs no package on either side.
+
+Properties that matter operationally:
+
+- **Study scope is checked at verification.** A valid token for another study is refused, not warned
+  about — the token is the last thing between a browser and a patient's images.
+- **Single use is enforced by the UPDATE** (`... WHERE Jti = @p AND ConsumedOn IS NULL`), not by a
+  read-then-write, so two concurrent requests cannot both redeem one grant.
+- **Fail closed on configuration**: a missing or short signing key refuses the token instead of
+  skipping the signature check.
+- **Default lifetime 5 minutes, hard ceiling 60**, with 30 seconds of tolerated skew.
+- Only an **indexed** study can be given a token; a credential for an unknown UID would be a promise
+  the EMR cannot keep.
+
+**Not built, on purpose:** the HTTP endpoint that hands a token to the browser. Its caller is the new
+viewer route, whose auth flow is Phase 3 design and depends on D3's viewer decision. Writing it now
+would commit to a flow nobody has agreed.

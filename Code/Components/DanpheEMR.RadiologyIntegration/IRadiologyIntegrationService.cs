@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using DanpheEMR.Contracts.Radiology;
 
@@ -54,6 +55,35 @@ namespace DanpheEMR.RadiologyIntegration
         /// and the primary key is the only ordering that is stable under inserts.
         /// </remarks>
         IList<StudyIndexDto> ListStudies(long afterStudyIndexId, int take);
+
+        /// <summary>
+        /// Mints a short-lived token that opens exactly one indexed study, and records it so the grant
+        /// can be traced and consumed once.
+        /// </summary>
+        /// <param name="studyInstanceUid">Study the token will open; must already be indexed.</param>
+        /// <param name="userId">User the grant is for.</param>
+        /// <param name="issuerIp">Caller's address, recorded for attribution.</param>
+        /// <param name="ttlMinutes">Requested lifetime; clamped by the codec.</param>
+        /// <param name="signingKey">Shared key; the same one the gateway verifies with.</param>
+        ViewerTokenDto IssueViewerToken(
+            string studyInstanceUid,
+            int userId,
+            string issuerIp,
+            int ttlMinutes,
+            string signingKey);
+
+        /// <summary>
+        /// Verifies a viewer token and consumes it, so the same grant cannot be replayed.
+        /// </summary>
+        /// <param name="token">Token presented by the viewer.</param>
+        /// <param name="studyInstanceUid">Study actually being requested.</param>
+        /// <param name="signingKey">Shared key.</param>
+        /// <param name="nowUtc">Current time, injected so expiry is testable.</param>
+        ViewerTokenRedemptionDto RedeemViewerToken(
+            string token,
+            string studyInstanceUid,
+            string signingKey,
+            DateTime nowUtc);
 
         /// <summary>Open entries in the unmatched-study worklist, oldest first.</summary>
         /// <param name="take">Maximum rows to return; clamped to 1..200.</param>
