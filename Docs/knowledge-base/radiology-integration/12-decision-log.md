@@ -112,6 +112,29 @@ Santesoft or a `storescu`/`findscu` sweep against an installed system. If Sante 
 becomes a Phase 2 prerequisite rather than a nice-to-have: accepting a modality we have not proven we
 can accept is how the first day of go-live fails.
 
+### 2.2 Third-party archive evidence (2026-12-20)
+
+D2 is signed but its endpoint does not exist, so the gateway was verified against real third-party
+DICOM software instead of against itself: the **`dcm4che` 5.35.2 toolkit** — the project dcm4chee Arc
+is built on — running locally (`dcmqrscp` as archive, `stowrsd` as DICOMweb peer, `storescu` as the
+modality). Full detail and commands are in `00-handoff.md` §8.4.
+
+| Check | Result |
+|---|---|
+| `--probe-pacs` against `dcmqrscp` | exit **0**; every SOP class on the DIMSE floor accepted |
+| real `storescu` → RIG → `dcmqrscp` | archived; `sent=1`, `failures=0`, `deadLettered=0`; same SOP/Study UIDs in the archive |
+| gateway with a cleartext STOW base URL | forwarding refused to start, item held, nothing delivered (fail-closed guard) |
+| production `StowRsClient` → `stowrsd` | `HTTP 200`, no Failed SOP Sequence, object stored |
+| same client, no listener | `NOT DELIVERED`, exit 1 |
+| archive outage mid-flow, then recovery | held `pending=1` through the outage, delivered on recovery, **no duplicate** |
+
+**What this does and does not settle.** It settles "the gateway has only been tested against its own
+doubles": every transport path now has a peer written by someone else. It does **not** settle D2's
+deployment fact — `dcmqrscp` has no QIDO/WADO, no AE provisioning and no retention policy, and
+`stowrsd` has no TLS, so the gateway's own STOW path could only be exercised through the client
+(`Code/Utilities/StowRsLiveCheck`) rather than the forwarding service. One run against the installed
+dcm4chee over HTTPS and one study from a real modality remain the only evidence that closes Phase 2.
+
 ## 3. How these are used
 
 - Every phase exit review references the decision IDs it depends on. A phase that implements a

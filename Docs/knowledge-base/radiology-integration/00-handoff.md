@@ -340,9 +340,9 @@ commands; `MANIFEST.md` holds sizes, SHA-256 of every snapshot and the exclusion
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0 | Decisions D1–D8, PACS/RIS conformance statements, AE-title/IP matrix, baseline legacy behaviour | **in progress** — engineering side closed (build gate, legacy contract test, decision brief); D1–D8 still unsigned. See `Docs/Radiology-Integration-Phase-0-Readiness.md` |
+| 0 | Decisions D1–D8, PACS/RIS conformance statements, AE-title/IP matrix, baseline legacy behaviour | **decisions closed, deployment facts open** — all eight signed 2026-12-20 (`12-decision-log.md` §1.1), engineering side closed (build gate, legacy contract test). Still open and not decisions: the `PatientCode` statement must be attached, the AE-title/IP matrix rows 1–4 and 6–8 are unfilled, and the installed dcm4chee's host/port/AE/TLS is unknown. See `Docs/Radiology-Integration-Phase-0-Readiness.md` |
 | 1 | `RAD_INT_*` tables + incremental scripts, `IntegrationTokenConfig`, `ServiceIdentityAttribute`, `IRadiologyIntegrationService` skeleton, RIG service shell, audit + log redaction | **built and verified 2026-12-17** — see §8.1. Safe to ship with flags off; not a substitute for the Phase 0 decisions |
-| 2 | C-STORE SCP, forward to PACS, STOW-RS inbound, study registration API, index, unmatched queue, outbox/retry, reconciliation | **nearly done** — C-STORE SCP, registration, index, unmatched queue, outbox + C-STORE SCU forwarder, report-only reconciliation and **dead-letter replay with restart-recovery proof** (2026-12-20) are all in; suite 74/74. Remaining: STOW-RS inbound (blocked by D2), a real archive endpoint (item 7), and the exit-criteria signature — every proof so far is against a loopback double |
+| 2 | C-STORE SCP, forward to PACS, STOW-RS inbound, study registration API, index, unmatched queue, outbox/retry, reconciliation | **built, proven against a third-party archive (2026-12-20)** — C-STORE SCP, registration, index, unmatched queue, outbox + C-STORE SCU forwarder, STOW-RS outbound client, report-only reconciliation, dead-letter replay. Evidence is no longer loopback-only: `--probe-pacs` exit 0 against `dcmqrscp`, a real `storescu` → RIG → `dcmqrscp` round trip, a real STOW to `stowrsd`, and outage/recovery without loss or duplicate (§8.4). Suite 95/95. Remaining: **STOW-RS inbound is not built** (plan §16 lists it in this phase), the production dcm4chee endpoint is still unknown, and no modality has sent a study on site |
 | 3 | QIDO/WADO through RIG, viewer tokens, SPA study list, legacy coexistence | **slice started** — viewer token codec + mint/consume are in (2026-12-20); D2 now signed as dcm4chee, so the QIDO/WADO route can proxy DICOMweb directly rather than shimming it. The SPA study list and the token hand-off endpoint wait on the Phase 3 viewer design |
 | 4 | MLLP listener/sender, ADT^A08/A40, ORU^R01, message log, dead letter, operator screen | not started |
 | 5 | ORM^O01 both ways, accession correlation, MWL C-FIND SCP, legacy blob re-push | not started |
@@ -407,8 +407,39 @@ These are **test-PACS** profiles. D2 — the hospital's production PACS — is s
 outbound half of Phase 2 still waits on it.
 
 Done and reviewable: the assessment, the plan, two published skills, the topology decision, the
-`.gitignore` correction, this knowledge pack, Phase 1 as listed above, and the inbound DIMSE path in
-§8.2. Outbound forwarding, C-FIND/MWL and DICOMweb remain specification, not work completed.
+`.gitignore` correction, this knowledge pack, Phase 1 as listed above, the inbound DIMSE path in
+§8.2, and the outbound half of Phase 2 in §8.4. C-FIND/MWL and **STOW-RS inbound** remain
+specification, not work completed.
+
+### 8.4 Third-party archive evidence (2026-12-20)
+
+The production dcm4chee does not exist yet, so the loopback doubles were replaced — for one sitting —
+with real third-party DICOM software: the **`dcm4che` 5.35.2 toolkit**, the project dcm4chee Arc is
+built on, running locally with a Java 21 runtime. Nothing here closes D2's deployment fact. It closes
+the weaker claim that the gateway has only ever talked to itself.
+
+| Check | What ran | Result |
+|---|---|---|
+| Capability sweep | `--probe-pacs` → `DCM4CHEE@127.0.0.1:11119` (`dcmqrscp`) | **exit 0**, all 42 negotiation checks on the floor accepted; JSON report under `Logs/pacs-probe/` |
+| Inbound → archive | real `storescu` → RIG C-STORE SCP → outbox → `dcmqrscp` | SCP answered Success; `sent=1 failures=0 deadLettered=0`; object in the archive File-set with identical SOP/Study UIDs and accession `RAD-00000042` |
+| Cleartext STOW refused | gateway `Transport=STOW-RS`, `StowRsBaseUrl=http://…` | forwarding **did not start** (`running=false`), item held as `pending=1`, receiver got nothing — `DicomForwardOptions.Validate` fails closed as designed |
+| Real STOW-RS | `Code/Utilities/StowRsLiveCheck` (production `StowRsClient`) → dcm4che `stowrsd` | `HTTP 200`, no Failed SOP Sequence, object stored by the receiver at exact size |
+| Negative control | same harness, port with no listener | `NOT DELIVERED`, exit 1 — the verdict is not optimistic |
+| Outage and recovery | archive stopped mid-flow, instance sent, archive restarted | accepted locally, `failures=2 pending=1 deadLettered=0`; on recovery `sent=1 pending=0`; archive holds **2** objects, no duplicate |
+
+Two limits stated plainly, so this is not read as a Phase 2 sign-off:
+
+1. **`stowrsd` has no TLS listener** and the gateway refuses a cleartext DICOMweb base URL by design, so
+   the STOW proof runs through the production `StowRsClient`, not through the forwarding service. The
+   service path is proven by C-STORE, the HTTP path by the client; against dcm4chee over HTTPS the two
+   collapse into one run.
+2. **`dcmqrscp` is not dcm4chee Arc.** It is a C-STORE/C-FIND file-set archive: no QIDO/WADO, no AE
+   provisioning, no HL7, no retention policy. It is a better peer than a loopback double, not the
+   archive we deploy.
+
+One operational finding worth keeping: a user-local .NET install needs `DOTNET_ROOT` for framework-
+dependent apphosts. Without it `Danphe.RadiologyGateway.exe` starts and dies with "You must install
+.NET to run this application" even though `dotnet --version` works — it looks like a missing runtime.
 
 ---
 
@@ -457,7 +488,7 @@ k6 for HTTP load. No Docker on this machine — plan a native install or add Doc
 | 4 | Request vendor conformance statement, RIS spec, firewall/certificates | Requests raised and tracked |
 | 5 | ~~Freeze `RAD_INT_*` DDL v1 and the 13 endpoint shapes as DTOs in `DanpheEMR.Contracts`~~ | **partly done** — DDL v1 and the Phase 1 DTOs are frozen and verified; the Phase 2–6 endpoint shapes are still illustrative |
 | 6 | ~~Name and place the `CORE_CFG_Parameters` `Radiology` flags~~ | **done** — five flags seeded by `RAD_INT_003`, each defaulting to `'0'`, asserted by the smoke and HTTP harnesses |
-| 7 | Stand up the test PACS and MLLP simulator | A synthetic study moves modality → RIG placeholder → PACS in a spike |
+| 7 | Stand up the test PACS and MLLP simulator | **archive half done** — the `dcm4che` 5.35.2 toolkit provides a real C-STORE/C-FIND archive (`dcmqrscp`), a real SCU (`storescu`/`findscu`) and a real STOW-RS peer (`stowrsd`); the first end-to-end and outage-recovery runs are in §8.4. Still missing: an MLLP simulator, and the production dcm4chee endpoint |
 | 8 | ~~Add the server build + RIG publish + test stage to CI~~ | **gateway stage is live-capable**: `.github/workflows/radiology-gateway.yml` runs restore → Release build → Release tests on `ubuntu-latest`, triggered on changes to the gateway or contracts. The stale `radiology-gateway` pipeline was removed from `bitbucket-pipelines.yml` (this repository is on GitHub, so it never ran; two definitions drift). Still open: the net461 build and both harnesses need a self-hosted Windows runner with the 4.6.1 targeting pack — documented as a disabled job, not invented. The workflow has parsed as valid YAML but has not yet executed on GitHub |
 | 9 | ~~Configure the audit sink for `RadiologyIntegrationDbContext`~~ | **location done** — explicit application-owned folder, verified; **retention still open** (one file per event, no rotation) (§15.10) |
 

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Live STOW-RS check. Exists because the gateway refuses a cleartext DICOMweb base URL
+    (DicomForwardOptions.Validate), so a lab peer without TLS - dcm4che's stowrsd - can never be
+    reached by the forwarding service itself. This harness exercises the *production* StowRsClient
+    against a real DICOMweb implementation, which is the evidence the stub-based unit tests cannot
+    give. Same convention as LegacyDicomContractTest: exit code = number of failed checks.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>StowRsLiveCheck</AssemblyName>
+    <RootNamespace>StowRsLiveCheck</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\RadiologyGateway\src\Danphe.RadiologyGateway\Danphe.RadiologyGateway.csproj" />
+  </ItemGroup>
+
+</Project>

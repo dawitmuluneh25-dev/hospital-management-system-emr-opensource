@@ -32,8 +32,10 @@ D1–D8), `00-handoff.md` §9 (prerequisites) and §10 (backlog).
 Nothing in Phase 1 was blocked by the open items: it is built, merged and verified behind flags that
 default to `'0'` (commit `31287aba`). **D2 is signed**, so the transport question is answered: the
 archive is dcm4chee Arc 5.29.2 with DICOMweb and DIMSE, on-premise. What remains is not a decision but
-a deployment fact — the real host, port, AE title and TLS profile — and until an endpoint exists, every
-gateway proof is against a loopback double.
+a deployment fact — the real host, port, AE title and TLS profile. Until that endpoint exists, gateway
+proofs run against real third-party software installed locally rather than against the archive that
+will be deployed (`00-handoff.md` §8.4): the loopback doubles have been retired for the transport
+paths, but the production archive itself remains unproven.
 
 ---
 

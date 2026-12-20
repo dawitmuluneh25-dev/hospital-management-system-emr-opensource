@@ -250,8 +250,24 @@ delivery requires **2xx and no failed objects**; a partial answer is a failure, 
 Warning is not a delivery. An unreadable response body is a failure too, not an assumption of success.
 An empty 2xx body is accepted, because PS3.18 allows an archive to answer without a dataset.
 
-A plain `http` base URL is reported by `Validate()` as a cleartext risk rather than silently blocked:
-that is a decision a deployment must own, and the validator's job is to make sure it is a conscious one.
+A plain `http` base URL is a **hard stop, not a warning**. `Validate()` returns it as a problem and
+`DicomForwardService` refuses to start while any problem is outstanding. Measured, not assumed: a
+gateway configured with `StowRsBaseUrl: http://…` came up with `pacs.running=false`, held the instance
+as `pending=1`, and delivered nothing to a live receiver. Fail-closed is the intent — the deployment
+owns the decision by supplying `https`.
 
-Still unproven against a real archive: everything here is exercised against a stubbed HTTP handler.
-Run `--probe-pacs` and a single real STOW before pointing the queue at dcm4chee.
+A single real STOW has now been sent to a live DICOMweb peer (dcm4che `stowrsd`) using the production
+client — see `00-handoff.md` §8.4 — but `stowrsd` has no TLS listener, so it cannot be the peer the
+forwarding service itself talks to. Prove the service path against the real dcm4chee over `https`
+before enabling `Transport: STOW-RS` in production.
+
+### 3.5 Live STOW-RS check (`StowRsLiveCheck`)
+
+```
+dotnet run --project Code\Utilities\StowRsLiveCheck -c Release -- --url <stowBaseUrl> --file <instance.dcm>
+```
+
+Posts one instance with the production `StowRsClient`, prints the delivery verdict, and exits with the
+number of failed checks (0 = stored). It exists for exactly the gap the `http` rule creates: a lab
+DICOMweb peer without TLS can be reached by the client, never by the forwarding service. Point it at
+the real archive over `https` before enabling `Transport: STOW-RS`.

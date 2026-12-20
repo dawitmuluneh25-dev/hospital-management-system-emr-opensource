@@ -11,6 +11,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{7C89BEC5
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Danphe.RadiologyGateway.Tests", "tests\Danphe.RadiologyGateway.Tests\Danphe.RadiologyGateway.Tests.csproj", "{7B1D1E69-3C7A-4989-9691-3543B4D6830D}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StowRsLiveCheck", "..\Utilities\StowRsLiveCheck\StowRsLiveCheck.csproj", "{8E305214-349B-43EB-8AAC-1AF1AE65CA62}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -28,6 +30,10 @@ Global
 		{7B1D1E69-3C7A-4989-9691-3543B4D6830D}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{7B1D1E69-3C7A-4989-9691-3543B4D6830D}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{7B1D1E69-3C7A-4989-9691-3543B4D6830D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8E305214-349B-43EB-8AAC-1AF1AE65CA62}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8E305214-349B-43EB-8AAC-1AF1AE65CA62}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8E305214-349B-43EB-8AAC-1AF1AE65CA62}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8E305214-349B-43EB-8AAC-1AF1AE65CA62}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{CB0752F7-464E-4590-864B-295155EBB7A9} = {970F7347-5AFC-4550-9B24-98A65A538082}
