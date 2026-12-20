@@ -101,6 +101,27 @@ public sealed class EmrIntegrationClient
             .ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Records an inbound ADT message in the EMR interface log. Idempotent on the control id, so a
+    /// retry after a timeout is safe.
+    /// </summary>
+    public async Task<AdtResultDto> RecordAdtAsync(
+        AdtMessageDto message,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+
+        string correlationId = string.IsNullOrWhiteSpace(message.ControlId)
+            ? Guid.NewGuid().ToString("N")
+            : message.ControlId;
+
+        using HttpRequestMessage request = CreateRequest(HttpMethod.Post, _options.Emr.AdtPath, correlationId);
+        request.Content = JsonContent.Create(message, options: JsonOptions);
+
+        using HttpResponseMessage response = await SendAsync(request, correlationId, cancellationToken).ConfigureAwait(false);
+        return await ReadEnvelopeAsync<AdtResultDto>(response, correlationId, cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)
     {
         string correlationId = Guid.NewGuid().ToString("N");

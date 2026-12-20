@@ -537,6 +537,32 @@ both `AdtUpdates` and `ViewerToken`; the harness reports 7 of 7 flags.
 **Still open, and it is a decision rather than code:** which system owns patient demographics. Until
 somebody signs that, ADT messages are recorded but not applied, and ORU has no report path either.
 
+### 8.8 The gateway now propagates ADT to the EMR (2026-12-20)
+
+The ADT half previously stopped at the gateway's inbox: the endpoint existed, nothing called it.
+`Hl7AdtMapper` turns a parsed message into the contracts DTO, and `Hl7RegistrationService` sweeps the
+staging area for messages with no `.registered` marker, posts them, and marks them.
+
+The sweep is separate from the listener on purpose: the sender's ACK must not wait on the EMR, and an
+EMR that is down must not become a NAK — the message is already durable, so the honest sequence is
+"accept, then keep trying to deliver".
+
+| Check | What ran | Result |
+|---|---|---|
+| Full chain | `hl7snd` → gateway → local EMR stand-in | `MSA\|AA\|MSG30001`; `messagesReceived=1`, `acksSent=1`, `adtRegistered=1`, `registrationFailures=0` |
+| What the EMR received | stand-in log | `POST /api/Integration/Radiology/adt` with `Authorization: Bearer …` and the **contracts DTO** as JSON — raw HL7 never leaves the gateway |
+| Marker | staged folder | `MSG30001.hl7.registered` containing `{"status":"RECEIVED","messageLogId":501,"duplicate":false}`; 3 files total (message, meta, marker) |
+| Posted once | second sweep over the same folder | no second request — a marked message is never re-sent |
+| Backlog drain | first run reused a dirty inbox | `adtRegistered=3` against `messagesReceived=1`: the sweep drained two messages left by the previous run, which is the retry behaviour working rather than a bug |
+
+What is stubbed and what is not, stated plainly: the **seam** was exercised against a local stand-in that
+only logs and echoes the envelope, because hosting the net461 EMR needs IIS. The **EMR side of that same
+contract** is proven separately against real SQL (§8.7, 33/33). Each half has real evidence; the seam
+between them is a stand-in until the EMR is hosted.
+
+Unhandled types are marked `IGNORED` with the message type, not retried forever — that is what ORU will
+do until a report path exists.
+
 ---
 
 ## 9. Integration prerequisites

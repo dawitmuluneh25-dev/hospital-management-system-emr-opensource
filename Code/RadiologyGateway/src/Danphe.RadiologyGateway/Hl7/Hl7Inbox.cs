@@ -12,6 +12,8 @@ public sealed class Hl7State
     private long _messagesReceived;
     private long _acksSent;
     private long _naksSent;
+    private long _registered;
+    private long _registrationFailures;
 
     /// <summary>Messages that framed and parsed, whether or not they were accepted.</summary>
     public long MessagesReceived => Interlocked.Read(ref _messagesReceived);
@@ -40,9 +42,33 @@ public sealed class Hl7State
     /// <summary>Most recent rejection or connection error, for the operator.</summary>
     public string? LastError { get; set; }
 
+    /// <summary>Messages recorded in the EMR by the registration sweep.</summary>
+    public long AdtRegistered => Interlocked.Read(ref _registered);
+
+    /// <summary>Registration attempts that failed; the message stays staged and is retried.</summary>
+    public long RegistrationFailures => Interlocked.Read(ref _registrationFailures);
+
+    /// <summary>UTC time of the most recent successful registration.</summary>
+    public DateTime? LastRegistrationUtc { get; set; }
+
+    /// <summary>Most recent registration failure, for the operator.</summary>
+    public string? LastRegistrationError { get; set; }
+
     internal void RecordMessage()
     {
         Interlocked.Increment(ref _messagesReceived);
+    }
+
+    internal void RecordRegistered()
+    {
+        Interlocked.Increment(ref _registered);
+        LastRegistrationUtc = DateTime.UtcNow;
+    }
+
+    internal void RecordRegistrationFailure(string reason)
+    {
+        Interlocked.Increment(ref _registrationFailures);
+        LastRegistrationError = reason;
     }
 
     internal void RecordAck()

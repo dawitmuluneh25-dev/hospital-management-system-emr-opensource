@@ -78,6 +78,8 @@ builder.Services.AddHostedService<DicomForwardService>();
 builder.Services.AddHostedService<ReconciliationService>();
 // Inbound HL7 v2 over MLLP: ADT and ORU arrive from the RIS/HIS, and the message log is the audit trail.
 builder.Services.AddHostedService<MllpListener>();
+// Propagates staged ADT messages to the EMR; the sender's ACK never waits on the EMR.
+builder.Services.AddHostedService<Hl7RegistrationService>();
 
 WebApplication app = builder.Build();
 
@@ -192,7 +194,11 @@ app.MapGet("/health", (
             naksSent = hl7.NaksSent,
             lastMessageType = hl7.LastMessageType,
             lastMessageUtc = hl7.LastMessageUtc,
-            lastError = hl7.LastError
+            lastError = hl7.LastError,
+            adtRegistered = hl7.AdtRegistered,
+            registrationFailures = hl7.RegistrationFailures,
+            lastRegistrationUtc = hl7.LastRegistrationUtc,
+            lastRegistrationError = hl7.LastRegistrationError
         },
         pacs = new
         {

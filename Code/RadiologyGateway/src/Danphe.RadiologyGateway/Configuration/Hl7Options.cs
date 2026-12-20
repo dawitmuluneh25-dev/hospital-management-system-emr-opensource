@@ -36,6 +36,15 @@ public sealed class Hl7Options
     /// <summary>Where received messages and their metadata are staged.</summary>
     public string StorageDirectory { get; set; } = "hl7-inbox";
 
+    /// <summary>
+    /// Propagate staged ADT messages to the EMR. Off means messages are staged and acknowledged but
+    /// never leave the gateway, which is a diagnostic setting rather than a deployment one.
+    /// </summary>
+    public bool RegisterAdt { get; set; } = true;
+
+    /// <summary>How often the registration sweep looks for unmarked messages.</summary>
+    public int RegistrationPollSeconds { get; set; } = 15;
+
     /// <summary>Application name this gateway asserts in outbound MSH-3 / ACK MSH-5.</summary>
     public string SendingApplication { get; set; } = "DANPHE_RIG";
 
@@ -99,6 +108,13 @@ public sealed class Hl7Options
         if (string.IsNullOrWhiteSpace(StorageDirectory))
         {
             problems.Add("Gateway:Hl7:StorageDirectory is required when the listener is enabled.");
+        }
+
+        if (RegistrationPollSeconds < 5)
+        {
+            // A tighter loop than this is a busy-wait against the EMR for no clinical benefit.
+            problems.Add(FormattableString.Invariant(
+                $"Gateway:Hl7:RegistrationPollSeconds must be at least 5 (found {RegistrationPollSeconds})."));
         }
 
         return problems;

@@ -183,6 +183,9 @@ public sealed class GatewayOptions
 
         /// <summary>JSON path of the study registration endpoint.</summary>
         public string StudyRegistrationPath { get; set; } = "api/Integration/Radiology/studies";
+
+        /// <summary>Relative path of the ADT recording endpoint (Phase 4).</summary>
+        public string AdtPath { get; set; } = "api/Integration/Radiology/adt";
     }
 
     /// <summary>Listener for <c>/health</c> and <c>/metrics</c>; ops-only, never public.</summary>

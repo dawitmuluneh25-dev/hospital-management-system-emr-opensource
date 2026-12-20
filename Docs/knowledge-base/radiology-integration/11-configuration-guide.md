@@ -320,6 +320,8 @@ The RIS/HIS pushes ADT and ORU messages here. Disabled by default.
 | `MaxMessageBytes` | 1 MiB | Payload cap, framing excluded |
 | `StorageDirectory` | `hl7-inbox` | Where messages and their metadata are staged |
 | `SendingApplication` / `SendingFacility` | `DANPHE_RIG` / `DANPHE` | Identity asserted in ACK MSH-3/MSH-4 |
+| `RegisterAdt` | `true` | Propagate staged ADT messages to the EMR. Off keeps messages staged and acknowledged but never sent — a diagnostic setting, not a deployment one |
+| `RegistrationPollSeconds` | 15 | How often the sweep looks for unmarked messages (minimum 5) |
 
 What the listener answers:
 
