@@ -20,7 +20,7 @@ repository file, so the copy hash equals the source hash).
 | `08-data-mappings-and-schema.md` | snapshot | `.agents/skills/danphe-radiology-interop/references/data-mappings.md` | 7,764 | `A0DD33D972D1` |
 | `09-security-and-audit.md` | snapshot | `.agents/skills/danphe-radiology-interop/references/security-audit.md` | 6,818 | `B2EC9D10F2BF` |
 | `10-testing-and-operations.md` | snapshot | `.agents/skills/danphe-radiology-interop/references/testing-and-ops.md` | 6,706 | `4B1C93963E8D` |
-| `11-configuration-guide.md` | authored | — | 36,202 | — |
+| `11-configuration-guide.md` | authored | — | 36,376 | — |
 | `12-decision-log.md` | authored | — | 20,293 | — |
 | `13-glossary.md` | authored | — | 6,533 | — |
 | `README.md` | authored | — | 6,327 | — |

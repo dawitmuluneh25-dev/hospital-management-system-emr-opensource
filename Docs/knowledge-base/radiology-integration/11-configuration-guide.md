@@ -551,7 +551,9 @@ Verified 2026-12-21 end to end against a hosted EMR: `status=ff00H` with `(0008,
 `(0008,0060) CT`, `(0010,0020) 2505000001`, `(0032,1060) CT SCAN`, `(0040,0002) 20250507`,
 `(0040,0003) 120140`, then final `status=0H`; `/health` `queries=2, itemsReturned=1, failures=0`.
 
-Two limits worth knowing before a site switches this on: the listener has **no TLS** yet (loopback or
-lab, access control is the caller allowlist plus the network rule), and `C-CANCEL` is not handled
-explicitly because fo-dicom 5.1's C-FIND provider interface takes no cancellation token — a cancelling
-scanner closes the association and the enumeration stops with it.
+Two limits worth knowing before a site switches this on: the listener has **no TLS and no bind-address
+restriction** yet — fo-dicom binds every interface — so the caller allowlist (which is empty by default,
+meaning any caller) plus a network rule are its entire access control, and an off-host deployment must
+not be attempted before both exist. `C-CANCEL` is not handled explicitly because fo-dicom 5.1's C-FIND
+provider interface takes no cancellation token: a cancelling scanner closes the association and the
+enumeration stops with it.
