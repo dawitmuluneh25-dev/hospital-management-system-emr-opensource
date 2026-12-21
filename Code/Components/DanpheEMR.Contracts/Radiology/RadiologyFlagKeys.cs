@@ -59,6 +59,12 @@ namespace DanpheEMR.Contracts.Radiology
         /// </summary>
         public const string ReportIntake = "Radiology.Integration.ReportIntake";
 
+        /// <summary>
+        /// Parking and replaying refused messages. Kept apart from the transport flags: a site may accept
+        /// the feeds while refusing to let anyone replay a message by hand until the runbook exists.
+        /// </summary>
+        public const string DeadLetter = "Radiology.Integration.DeadLetter";
+
         /// <summary>Every flag key declared here, for diagnostics and the admin health screen.</summary>
         public static readonly string[] All =
         {
@@ -70,7 +76,8 @@ namespace DanpheEMR.Contracts.Radiology
             ViewerToken,
             AdtUpdates,
             ResultDelivery,
-            ReportIntake
+            ReportIntake,
+            DeadLetter
         };
     }
 }

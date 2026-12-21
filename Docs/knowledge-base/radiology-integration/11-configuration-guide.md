@@ -419,6 +419,33 @@ Verified 2026-12-21 with `hl7snd` against this endpoint through a stand-in: an `
 `{"AccessionNumber":"ACC-9","ReportStatus":"P","ReportText":"No acute abnormality","SignedOn":"2026-12-21T12:00:00Z","SourceControlId":"PROBE-ORU-1",...}`
 — status defaulted to `P` because the message asserted none, and `SignedOn` fell back to MSH-7.
 
+### 3.12 Parked refusals and the operator surface (`Radiology.Integration.DeadLetter`)
+
+A NAK an operator can only read about is half an answer. When this flag is on, a refused message is written
+to `<Hl7:StorageDirectory>\deadletter\<sha256>.hl7` and a row is recorded in `RAD_INT_DeadLetter` — the table
+that until now had no writer.
+
+**Content addressing is the point.** The file is named by the SHA-256 of the message, so a sender that
+retries a message this gateway keeps refusing resolves to the same file and the same row. Without it, the
+queue an operator opens at 2 a.m. would be thirty identical lines.
+
+**What is parked.** Refusals: unparseable messages, an ORU the parser cannot read, content the EMR rejects
+(`400`), and a message type with no handler. **Not** transient failures — an `AE` caused by an unreachable
+EMR is a path problem, and parking those would fill the queue with messages that will simply succeed later.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /admin/hl7` | Unreplayed parked messages, loopback only |
+| `POST /admin/hl7/replay` | `{ "deadLetterIds": [1,2], "replayedBy": "<name>" }` — replays each through the same EMR endpoints the live path uses, then marks it |
+
+A replay that fails stays parked on purpose: the row is the work list, and quietly clearing it would hide
+the failure. The operator's name is required on the mark, because replaying a clinical message by hand is
+an auditable act.
+
+Parking is best effort and deliberately cannot change the acknowledgement: the sender is owed its NAK
+regardless of whether the copy was filed, and the file lands before the row so a dead EMR still leaves the
+message recoverable by hand.
+
 **The projection.** The result is written into RAD_PatientImagingReport in the same transaction as the
 revision, so the two cannot disagree. Three rules, taken from the legacy creation path in
 `RadiologyController`:

@@ -22,6 +22,7 @@ internal sealed class MllpListener : BackgroundService
     private readonly Hl7State _state;
     private readonly Hl7Inbox _inbox;
     private readonly EmrIntegrationClient _emr;
+    private readonly Hl7DeadLetterStore _deadLetters;
     private readonly TimeProvider _clock;
     private readonly ILogger<MllpListener> _logger;
 
@@ -31,6 +32,7 @@ internal sealed class MllpListener : BackgroundService
         Hl7State state,
         Hl7Inbox inbox,
         EmrIntegrationClient emr,
+        Hl7DeadLetterStore deadLetters,
         TimeProvider clock,
         ILogger<MllpListener> logger)
     {
@@ -38,6 +40,7 @@ internal sealed class MllpListener : BackgroundService
         _state = state;
         _inbox = inbox;
         _emr = emr;
+        _deadLetters = deadLetters;
         _clock = clock;
         _logger = logger;
     }
@@ -186,6 +189,7 @@ internal sealed class MllpListener : BackgroundService
         {
             _state.RecordNak(error!);
             _logger.LogWarning("Refused an HL7 message from {Peer}: {Reason}", peer, error);
+            await ParkAsync(raw, peer, error!, cancellationToken).ConfigureAwait(false);
             return Hl7Ack.BuildAck(null, Hl7Ack.ApplicationReject, error, hl7, now);
         }
 
@@ -198,7 +202,7 @@ internal sealed class MllpListener : BackgroundService
         // AR would be wrong here: it tells the sender to stop retrying.
         if (Hl7OruParser.IsOru(message!) && hl7.IntakeOru)
         {
-            return await IntakeOruAsync(message!, peer, hl7, now, cancellationToken).ConfigureAwait(false);
+            return await IntakeOruAsync(message!, raw, peer, hl7, now, cancellationToken).ConfigureAwait(false);
         }
 
         if (!Hl7AdtMapper.IsAdt(message!))
@@ -216,6 +220,7 @@ internal sealed class MllpListener : BackgroundService
                 message.ControlId,
                 peer);
 
+            await ParkAsync(raw, peer, reason, cancellationToken).ConfigureAwait(false);
             return Hl7Ack.BuildAck(message, Hl7Ack.ApplicationError, reason, hl7, now);
         }
 
@@ -256,8 +261,40 @@ internal sealed class MllpListener : BackgroundService
     /// else — flag off, EMR unreachable, timeout — is <c>AE</c>, because the message is fine and only the
     /// path is not, and the sender should keep it.
     /// </remarks>
+    /// <summary>
+    /// Keeps a refused message so an operator can replay it, without letting that attempt change the
+    /// acknowledgement the sender already has coming.
+    /// </summary>
+    /// <remarks>
+    /// Best effort by design. The message is already refused and the sender is owed a NAK; failing to file
+    /// the copy is an operator-visibility problem, not a reason to drop the connection or alter the reply.
+    /// The file lands first and the row second, so a dead EMR still leaves the message recoverable by hand.
+    /// </remarks>
+    private async Task ParkAsync(string raw, string peer, string reason, CancellationToken cancellationToken)
+    {
+        try
+        {
+            string reference = await _deadLetters.ParkAsync(raw, cancellationToken).ConfigureAwait(false);
+
+            await _emr.RecordDeadLetterAsync(
+                new DeadLetterDto
+                {
+                    Source = peer,
+                    PayloadRef = reference,
+                    Reason = reason
+                },
+                cancellationToken).ConfigureAwait(false);
+
+            _logger.LogInformation("Parked a refused message from {Peer} as {Reference}.", peer, reference);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not park a refused message from {Peer}.", peer);
+        }
+    }
     private async Task<string> IntakeOruAsync(
         Hl7Message message,
+        string raw,
         string peer,
         Hl7Options hl7,
         DateTime now,
@@ -267,6 +304,7 @@ internal sealed class MllpListener : BackgroundService
         {
             _state.RecordNak(parseError!);
             _logger.LogWarning("Refused ORU from {Peer}: {Reason}", peer, parseError);
+            await ParkAsync(raw, peer, parseError!, cancellationToken).ConfigureAwait(false);
             return Hl7Ack.BuildAck(message, Hl7Ack.ApplicationReject, parseError, hl7, now);
         }
 
@@ -290,6 +328,7 @@ internal sealed class MllpListener : BackgroundService
         catch (EmrIntegrationException ex) when (ex.StatusCode == HttpStatusCode.BadRequest)
         {
             _state.RecordNak(ex.Message);
+            await ParkAsync(raw, peer, ex.Message, cancellationToken).ConfigureAwait(false);
             _logger.LogWarning(
                 "The EMR rejected ORU control id {ControlId} from {Peer}: {Reason}",
                 message.ControlId,

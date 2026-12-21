@@ -4,6 +4,7 @@ using Danphe.RadiologyGateway.Configuration;
 using Danphe.RadiologyGateway.Dicom;
 using Danphe.RadiologyGateway.Emr;
 using Danphe.RadiologyGateway.Hl7;
+using DanpheEMR.Contracts.Radiology;
 using Danphe.RadiologyGateway.Hosting;
 using Danphe.RadiologyGateway.Reconciliation;
 using Danphe.RadiologyGateway.Security;
@@ -84,6 +85,7 @@ builder.Services.AddHostedService<Hl7RegistrationService>();
 // the peer said; the delivery state of record lives in the EMR, not in this process.
 builder.Services.AddSingleton<ResultDeliveryState>();
 builder.Services.AddSingleton<MllpClient>();
+builder.Services.AddSingleton<Hl7DeadLetterStore>();
 builder.Services.AddHostedService<ResultDeliveryService>();
 
 WebApplication app = builder.Build();
@@ -497,4 +499,136 @@ static bool HasValidToken(HttpContext http, string expected)
 /// <summary>Body of a re-queue request: everything, or an explicit list from <c>GET /admin/outbox</c>.</summary>
 /// <param name="All">Re-queue every dead letter.</param>
 /// <param name="InstancePaths">Dead-letter marker paths to re-queue, as returned by the listing.</param>
+// HL7 operator surface. Loopback-only like the DICOM queue beside it, and read-mostly: the only write is a
+// replay, which goes through the same EMR endpoints the live path uses rather than a second code path.
+app.MapGet("/admin/hl7", async (EmrIntegrationClient emr, HttpContext http) =>
+{
+    if (!IsLoopback(http))
+    {
+        return Results.StatusCode(403);
+    }
+
+    try
+    {
+        IList<DeadLetterDto> parked = await emr
+            .ListDeadLettersAsync(includeReplayed: false, take: 100, http.RequestAborted)
+            .ConfigureAwait(false);
+
+        return Results.Json(new
+        {
+            parkedCount = parked.Count,
+            parked = parked.Select(row => new
+            {
+                deadLetterId = row.DeadLetterId,
+                source = row.Source,
+                payloadRef = row.PayloadRef,
+                reason = row.Reason,
+                firstFailedUtc = row.FirstFailedOn
+            })
+        });
+    }
+    catch (EmrIntegrationException ex)
+    {
+        return Results.Json(new { error = ex.Message }, statusCode: 503);
+    }
+});
+
+app.MapPost("/admin/hl7/replay", async (
+    Hl7ReplayRequest? request,
+    EmrIntegrationClient emr,
+    Hl7DeadLetterStore store,
+    HttpContext http) =>
+{
+    if (!IsLoopback(http))
+    {
+        return Results.StatusCode(403);
+    }
+
+    // Without ids the safe default is "do nothing": a bare POST must not replay the whole pile into an EMR
+    // whose problem may be exactly what parked them.
+    if (request is null || request.DeadLetterIds is null || request.DeadLetterIds.Length == 0)
+    {
+        return Results.BadRequest(new
+        {
+            error = "Specify { \"deadLetterIds\": [1, 2] } from GET /admin/hl7."
+        });
+    }
+
+    string replayedBy = string.IsNullOrWhiteSpace(request.ReplayedBy) ? "admin-console" : request.ReplayedBy;
+    var results = new List<object>();
+
+    foreach (long id in request.DeadLetterIds)
+    {
+        try
+        {
+            IList<DeadLetterDto> rows = await emr
+                .ListDeadLettersAsync(includeReplayed: true, take: 200, http.RequestAborted)
+                .ConfigureAwait(false);
+
+            DeadLetterDto? row = rows.FirstOrDefault(candidate => candidate.DeadLetterId == id);
+            if (row is null)
+            {
+                results.Add(new { deadLetterId = id, replayed = false, error = "No such dead-letter row." });
+                continue;
+            }
+
+            string? raw = await store.ReadAsync(row.PayloadRef, http.RequestAborted).ConfigureAwait(false);
+            if (raw is null)
+            {
+                results.Add(new { deadLetterId = id, replayed = false, error = "The parked message is no longer on disk." });
+                continue;
+            }
+
+            if (!Hl7Message.TryParse(raw, out Hl7Message? message, out string? parseError))
+            {
+                results.Add(new { deadLetterId = id, replayed = false, error = parseError });
+                continue;
+            }
+
+            if (Hl7AdtMapper.IsAdt(message!))
+            {
+                await emr.RecordAdtAsync(
+                    Hl7AdtMapper.ToDto(message!, row.PayloadRef!, DateTime.UtcNow),
+                    http.RequestAborted).ConfigureAwait(false);
+            }
+            else if (Hl7OruParser.IsOru(message!))
+            {
+                if (!Hl7OruParser.TryParse(message!, out ReportIntakeDto? report, out string? reportError))
+                {
+                    results.Add(new { deadLetterId = id, replayed = false, error = reportError });
+                    continue;
+                }
+
+                await emr.RecordReportAsync(report!, http.RequestAborted).ConfigureAwait(false);
+            }
+            else
+            {
+                results.Add(new
+                {
+                    deadLetterId = id,
+                    replayed = false,
+                    error = "Message type " + message!.MessageType + " still has no handler."
+                });
+                continue;
+            }
+
+            DeadLetterResultDto mark = await emr
+                .MarkDeadLetterReplayedAsync(id, replayedBy, http.RequestAborted)
+                .ConfigureAwait(false);
+
+            results.Add(new { deadLetterId = id, replayed = mark.Replayed, message = mark.Message });
+        }
+        catch (EmrIntegrationException ex)
+        {
+            // Left parked on purpose: a replay that failed must stay visible and retryable.
+            results.Add(new { deadLetterId = id, replayed = false, error = ex.Message });
+        }
+    }
+
+    return Results.Json(new { replayedBy, results });
+});
+
 public sealed record RequeueRequest(bool All, string[]? InstancePaths);
+
+/// <summary>Ids to replay, and who is doing it. The name is audited on each row.</summary>
+public sealed record Hl7ReplayRequest(long[]? DeadLetterIds, string? ReplayedBy);

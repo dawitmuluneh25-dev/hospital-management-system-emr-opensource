@@ -83,6 +83,34 @@ public sealed class Hl7ListenerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_refused_message_is_parked_so_it_can_be_replayed()
+    {
+        (MllpListener listener, _, _) = Build();
+
+        await listener.HandleMessageAsync(Oru(), "127.0.0.1", CancellationToken.None);
+
+        string deadLetters = Path.Combine(_root, Hl7DeadLetterStore.FolderName);
+        Assert.True(Directory.Exists(deadLetters), "no dead-letter directory was created");
+
+        string[] parked = Directory.GetFiles(deadLetters, "*.hl7");
+        Assert.Single(parked);
+
+        // The parked copy must be the message itself, byte for byte, or a replay would send something else.
+        Assert.Equal(Oru(), await File.ReadAllTextAsync(parked[0]));
+    }
+
+    [Fact]
+    public async Task Parking_the_same_refusal_twice_keeps_one_file()
+    {
+        (MllpListener listener, _, _) = Build();
+
+        await listener.HandleMessageAsync(Oru(), "127.0.0.1", CancellationToken.None);
+        await listener.HandleMessageAsync(Oru(), "127.0.0.1", CancellationToken.None);
+
+        string deadLetters = Path.Combine(_root, Hl7DeadLetterStore.FolderName);
+        Assert.Single(Directory.GetFiles(deadLetters, "*.hl7"));
+    }
+    [Fact]
     public async Task An_ORU_is_recorded_and_accepted_when_intake_is_enabled()
     {
         (MllpListener listener, Hl7State state, Hl7Inbox inbox) = Build(intakeOru: true);
@@ -133,7 +161,10 @@ public sealed class Hl7ListenerTests : IDisposable
     /// </summary>
     private static int Staged(Hl7Inbox inbox)
         => Directory.Exists(inbox.Root)
-            ? Directory.GetFiles(inbox.Root, "*.hl7", SearchOption.AllDirectories).Length
+            // The inbox stages into date subdirectories, so the search must recurse; parked refusals live
+            // in their own subdirectory and are not staged messages, so they are excluded by path.
+            ? Directory.GetFiles(inbox.Root, "*.hl7", SearchOption.AllDirectories)
+                .Count(path => !path.Contains(Hl7DeadLetterStore.FolderName, StringComparison.OrdinalIgnoreCase))
             : 0;
 
     private (MllpListener Listener, Hl7State State, Hl7Inbox Inbox) Build(
@@ -158,7 +189,8 @@ public sealed class Hl7ListenerTests : IDisposable
             http, tokens, options, NullLogger<EmrIntegrationClient>.Instance);
 
         MllpListener listener = new MllpListener(
-            options, state, inbox, emr, TimeProvider.System, NullLogger<MllpListener>.Instance);
+            options, state, inbox, emr, new Hl7DeadLetterStore(options), TimeProvider.System,
+            NullLogger<MllpListener>.Instance);
 
         return (listener, state, inbox);
     }

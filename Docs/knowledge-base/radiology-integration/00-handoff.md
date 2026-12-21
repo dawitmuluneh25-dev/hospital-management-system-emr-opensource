@@ -690,6 +690,28 @@ replaces the text of an unsigned row; and once the row is marked `final`, a furt
 untouched and reports "left untouched" back to the gateway.
 
 ---
+### 8.12 Parked refusals: the dead-letter table finally has a writer (2026-12-21)
+
+Phase 4's third exit criterion said NAKs must be diagnosable **and replayable**. Diagnosable was already
+true; replayable was true only outbound, because an inbound `AR` discarded the message.
+
+Refused messages are now written to `<storage>\deadletter\<sha256>.hl7` and recorded in
+`RAD_INT_DeadLetter`, with `GET /admin/hl7` and `POST /admin/hl7/replay` on the gateway's loopback admin
+surface beside the DICOM queue. Content addressing keeps a retrying sender from filling the queue with
+copies of the same refusal, and the operator's name is required on a replay because it is an audited act.
+
+Transient `AE` failures are deliberately **not** parked: an unreachable EMR is a path problem, and parking
+those would queue messages that will succeed on their own.
+
+Two gateway tests cover parking directly — the file is byte-identical to the message, and two refusals of
+the same message leave one file. Five harness checks cover the EMR side (65 total): park, idempotent park,
+list, replay with a name, and a second replay that refuses to overwrite the first record.
+
+**Not proven:** the two admin endpoints have not been exercised over HTTP against a running EMR. They are
+covered by unit tests and by the service-level harness checks behind them, but the loopback route itself
+has no live evidence yet.
+
+---
 ## 9. Integration prerequisites
 
 ### 9.1 Blocking decisions (human authority)

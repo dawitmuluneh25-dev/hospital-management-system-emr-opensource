@@ -957,6 +957,140 @@ namespace DanpheEMR.RadiologyIntegration
         }
 
         /// <inheritdoc />
+        public DeadLetterDto RecordDeadLetter(DeadLetterDto deadLetter, RadiologyActor actor)
+        {
+            if (deadLetter == null)
+            {
+                throw new RadiologyIntegrationValidationException("A dead-letter entry is required.");
+            }
+
+            string source = Trim(deadLetter.Source, 64);
+            if (string.IsNullOrWhiteSpace(source))
+            {
+                throw new RadiologyIntegrationValidationException("Source is required: it says where the message came from.");
+            }
+
+            string payloadRef = Trim(deadLetter.PayloadRef, 512);
+            if (string.IsNullOrWhiteSpace(payloadRef))
+            {
+                throw new RadiologyIntegrationValidationException(
+                    "PayloadRef is required: the message body lives in a file, not in this table.");
+            }
+
+            actor = actor ?? RadiologyActor.System();
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                EnsureEnabled(db, RadiologyFlagKeys.DeadLetter);
+                ApplyAuditActor(db, actor);
+
+                // The reference is content-addressed by the gateway, so a sender retrying a message we keep
+                // refusing resolves to the same file. Without this the pile grows with every retry and an
+                // operator sees the same failure thirty times.
+                RadiologyIntegrationDeadLetter existing = db.DeadLetters
+                    .FirstOrDefault(d => d.PayloadRef == payloadRef && d.ReplayedOn == null);
+
+                if (existing != null)
+                {
+                    return ToDeadLetterDto(existing);
+                }
+
+                RadiologyIntegrationDeadLetter row = new RadiologyIntegrationDeadLetter
+                {
+                    Source = source,
+                    PayloadRef = payloadRef,
+                    Reason = Trim(deadLetter.Reason, 1024),
+                    FirstFailedOn = DateTime.UtcNow
+                };
+
+                db.DeadLetters.Add(row);
+                db.SaveChanges();
+
+                return ToDeadLetterDto(row);
+            }
+        }
+
+        /// <inheritdoc />
+        public IList<DeadLetterDto> ListDeadLetters(bool includeReplayed, int take)
+        {
+            int pageSize = take < 1 ? 50 : (take > 200 ? 200 : take);
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                EnsureEnabled(db, RadiologyFlagKeys.DeadLetter);
+
+                IQueryable<RadiologyIntegrationDeadLetter> query = db.DeadLetters.AsNoTracking();
+
+                if (!includeReplayed)
+                {
+                    query = query.Where(d => d.ReplayedOn == null);
+                }
+
+                return query
+                    .OrderByDescending(d => d.FirstFailedOn)
+                    .Take(pageSize)
+                    .ToList()
+                    .Select(ToDeadLetterDto)
+                    .ToList();
+            }
+        }
+
+        /// <inheritdoc />
+        public DeadLetterResultDto MarkDeadLetterReplayed(long deadLetterId, string replayedBy, RadiologyActor actor)
+        {
+            if (deadLetterId <= 0)
+            {
+                throw new RadiologyIntegrationValidationException("A dead-letter id is required.");
+            }
+
+            string operatorName = Trim(replayedBy, 128);
+            if (string.IsNullOrWhiteSpace(operatorName))
+            {
+                throw new RadiologyIntegrationValidationException(
+                    "ReplayedBy is required: a manual replay of a clinical message has to name who did it.");
+            }
+
+            actor = actor ?? RadiologyActor.System();
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                EnsureEnabled(db, RadiologyFlagKeys.DeadLetter);
+                ApplyAuditActor(db, actor);
+
+                RadiologyIntegrationDeadLetter row = db.DeadLetters
+                    .FirstOrDefault(d => d.DeadLetterId == deadLetterId);
+
+                if (row == null)
+                {
+                    throw new RadiologyIntegrationValidationException(
+                        "Dead-letter row " + deadLetterId + " does not exist.");
+                }
+
+                if (row.ReplayedOn.HasValue)
+                {
+                    return new DeadLetterResultDto
+                    {
+                        DeadLetterId = row.DeadLetterId,
+                        Replayed = false,
+                        Message = "Already replayed on " + row.ReplayedOn.Value.ToString("u", CultureInfo.InvariantCulture)
+                            + " by " + row.ReplayedBy + "; nothing was changed."
+                    };
+                }
+
+                row.ReplayedOn = DateTime.UtcNow;
+                row.ReplayedBy = operatorName;
+                db.SaveChanges();
+
+                return new DeadLetterResultDto
+                {
+                    DeadLetterId = row.DeadLetterId,
+                    Replayed = true,
+                    Message = "Replay recorded against " + row.PayloadRef + "."
+                };
+            }
+        }
+
+        /// <inheritdoc />
         public IntegrationHealthDto GetHealth()
         {
             IntegrationHealthDto health = new IntegrationHealthDto
@@ -1433,6 +1567,19 @@ namespace DanpheEMR.RadiologyIntegration
             };
         }
 
+        private static DeadLetterDto ToDeadLetterDto(RadiologyIntegrationDeadLetter row)
+        {
+            return new DeadLetterDto
+            {
+                DeadLetterId = row.DeadLetterId,
+                Source = row.Source,
+                PayloadRef = row.PayloadRef,
+                Reason = row.Reason,
+                FirstFailedOn = row.FirstFailedOn,
+                ReplayedOn = row.ReplayedOn,
+                ReplayedBy = row.ReplayedBy
+            };
+        }
         /// <summary>
         /// Resolves the order an inbound result answers, refusing anything it cannot verify.
         /// </summary>

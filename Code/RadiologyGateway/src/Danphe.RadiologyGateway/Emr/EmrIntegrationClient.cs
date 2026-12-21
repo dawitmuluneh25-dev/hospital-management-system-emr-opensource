@@ -185,6 +185,44 @@ public sealed class EmrIntegrationClient
             .ConfigureAwait(false);
     }
 
+    /// <summary>Parks a refused message in the EMR's dead-letter table, idempotently per reference.</summary>
+    public async Task<DeadLetterDto> RecordDeadLetterAsync(DeadLetterDto deadLetter, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(deadLetter);
+
+        string correlationId = Guid.NewGuid().ToString("N");
+
+        using HttpRequestMessage request = CreateRequest(HttpMethod.Post, _options.Emr.DeadLetterPath, correlationId);
+        request.Content = JsonContent.Create(deadLetter, options: JsonOptions);
+
+        using HttpResponseMessage response = await SendAsync(request, correlationId, cancellationToken).ConfigureAwait(false);
+        return await ReadEnvelopeAsync<DeadLetterDto>(response, correlationId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Lists parked messages, newest first.</summary>
+    public Task<IList<DeadLetterDto>> ListDeadLettersAsync(bool includeReplayed, int take, CancellationToken cancellationToken = default)
+    {
+        string path = FormattableString.Invariant(
+            $"{_options.Emr.DeadLetterPath.TrimEnd('/')}?includeReplayed={includeReplayed}&take={take}");
+
+        return GetAsync<IList<DeadLetterDto>>(path, cancellationToken);
+    }
+
+    /// <summary>Records that a named operator replayed a parked message.</summary>
+    public async Task<DeadLetterResultDto> MarkDeadLetterReplayedAsync(long deadLetterId, string replayedBy, CancellationToken cancellationToken = default)
+    {
+        string path = _options.Emr.DeadLetterPath.TrimEnd('/')
+            + "/" + deadLetterId.ToString(CultureInfo.InvariantCulture)
+            + "/replayed?replayedBy=" + Uri.EscapeDataString(replayedBy ?? string.Empty);
+
+        string correlationId = "deadletter-" + deadLetterId.ToString(CultureInfo.InvariantCulture);
+
+        using HttpRequestMessage request = CreateRequest(HttpMethod.Post, path, correlationId);
+        using HttpResponseMessage response = await SendAsync(request, correlationId, cancellationToken).ConfigureAwait(false);
+
+        return await ReadEnvelopeAsync<DeadLetterResultDto>(response, correlationId, cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)
     {
         string correlationId = Guid.NewGuid().ToString("N");

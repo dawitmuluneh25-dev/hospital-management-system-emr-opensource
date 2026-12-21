@@ -248,6 +248,27 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
 
                 Check("a result with no body is refused", refusedEmptyBody, "no empty report stored");
 
+                // Phase 4, replayability: a refused message is parked once and can be replayed by name.
+                DeadLetterDto parked = service.RecordDeadLetter(
+                    new DeadLetterDto { Source = "SMOKE", PayloadRef = "deadletter/smoke-refusal-1.hl7", Reason = "test refusal" },
+                    gateway);
+                Check("a refused message can be parked", parked.DeadLetterId > 0 && parked.ReplayedOn == null, parked.PayloadRef);
+
+                DeadLetterDto sameAgain = service.RecordDeadLetter(
+                    new DeadLetterDto { Source = "SMOKE", PayloadRef = "deadletter/smoke-refusal-1.hl7", Reason = "test refusal" },
+                    gateway);
+                Check("parking the same reference twice returns the same row",
+                    sameAgain.DeadLetterId == parked.DeadLetterId, "idempotent on the content-addressed reference");
+
+                IList<DeadLetterDto> parkedList = service.ListDeadLetters(false, 50);
+                Check("parked messages are listed for an operator",
+                    parkedList.Any(row => row.DeadLetterId == parked.DeadLetterId), parkedList.Count + " unreplayed");
+
+                DeadLetterResultDto deadLetterReplay = service.MarkDeadLetterReplayed(parked.DeadLetterId, "smoke-operator", gateway);
+                Check("a replay is recorded against the operator's name", deadLetterReplay.Replayed, deadLetterReplay.Message);
+
+                DeadLetterResultDto replayedTwice = service.MarkDeadLetterReplayed(parked.DeadLetterId, "smoke-operator", gateway);
+                Check("replaying twice does not overwrite the first record", !replayedTwice.Replayed, replayedTwice.Message);
                 IntegrationHealthDto health = service.GetHealth();
                 Check("health reports a reachable database", health.DatabaseReachable, string.Join("; ", health.Notes));
                 Check("health counts the indexed studies", health.StudyCount >= 2, "StudyCount=" + health.StudyCount);
@@ -545,6 +566,7 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
                 "DELETE FROM dbo.RAD_INT_UnmatchedStudy WHERE StudyInstanceUID LIKE '9.9.9.%';" +
                 "DELETE FROM dbo.RAD_INT_Study WHERE StudyInstanceUID LIKE '9.9.9.%';" +
                 "DELETE FROM dbo.RAD_INT_MessageLog WHERE ControlId LIKE 'SMOKE-ADT-%';" +
+                "DELETE FROM dbo.RAD_INT_DeadLetter WHERE Source = 'SMOKE';" +
                 "DELETE FROM dbo.RAD_INT_InboundReport WHERE SourceControlId LIKE 'SMOKE-ORU-%';" +
                 "DELETE FROM dbo.RAD_PatientImagingReport WHERE ImagingRequisitionId = " + RequisitionId + ";" +
                 "DELETE FROM dbo.RAD_INT_Outbox WHERE IdempotencyKey LIKE '%SMOKE-ORU%';" +

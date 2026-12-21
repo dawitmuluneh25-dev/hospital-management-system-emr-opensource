@@ -79,6 +79,41 @@ namespace DanpheEMR.Controllers.RadiologyIntegration
         }
 
         /// <summary>
+        /// Parks a message the gateway refused, so a NAK becomes replayable.
+        /// </summary>
+        /// <param name="deadLetter">Reference to the stored message, its source and the reason.</param>
+        [HttpPost("deadletter")]
+        [ServiceIdentity(RequiredScopes = new[] { RadiologyScopes.IntegrationWrite })]
+        public IActionResult RecordDeadLetter([FromBody] DeadLetterDto deadLetter)
+        {
+            return Execute(() => _service.RecordDeadLetter(deadLetter, CurrentActor), "RecordDeadLetter");
+        }
+
+        /// <summary>Lists parked messages, newest first.</summary>
+        /// <param name="includeReplayed">Include messages already dealt with.</param>
+        /// <param name="take">Maximum rows.</param>
+        [HttpGet("deadletter")]
+        [ServiceIdentity(RequiredScopes = new[] { RadiologyScopes.IntegrationRead })]
+        public IActionResult ListDeadLetters([FromQuery] bool includeReplayed = false, [FromQuery] int take = 50)
+        {
+            return Execute(() => _service.ListDeadLetters(includeReplayed, take), "ListDeadLetters");
+        }
+
+        /// <summary>
+        /// Marks a parked message as replayed by a named operator.
+        /// </summary>
+        /// <param name="deadLetterId">Row to mark.</param>
+        /// <param name="replayedBy">Name of the operator; audited.</param>
+        [HttpPost("deadletter/{deadLetterId:long}/replayed")]
+        [ServiceIdentity(RequiredScopes = new[] { RadiologyScopes.IntegrationWrite })]
+        public IActionResult MarkDeadLetterReplayed(long deadLetterId, [FromQuery] string replayedBy)
+        {
+            return Execute(
+                () => _service.MarkDeadLetterReplayed(deadLetterId, replayedBy, CurrentActor),
+                "MarkDeadLetterReplayed");
+        }
+
+        /// <summary>
         /// Records an inbound external result (ORU^R01) as a revision against its order.
         /// </summary>
         /// <param name="report">The result as the gateway read it.</param>

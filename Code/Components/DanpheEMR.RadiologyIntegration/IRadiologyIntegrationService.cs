@@ -166,6 +166,31 @@ namespace DanpheEMR.RadiologyIntegration
         ReportIntakeResultDto RecordReport(ReportIntakeDto report, RadiologyActor actor);
 
         /// <summary>
+        /// Parks a refused message so that a NAK is replayable rather than only readable.
+        /// </summary>
+        /// <remarks>
+        /// The body stays in a file and only its reference is stored. Idempotent on the reference, which
+        /// the gateway makes content-addressed, so a sender retrying a message that is repeatedly refused
+        /// does not fill the queue with copies of itself.
+        /// </remarks>
+        /// <param name="deadLetter">Reference, source and reason.</param>
+        /// <param name="actor">Who or what parked it.</param>
+        DeadLetterDto RecordDeadLetter(DeadLetterDto deadLetter, RadiologyActor actor);
+
+        /// <summary>Lists parked messages, newest first, optionally including those already replayed.</summary>
+        /// <param name="includeReplayed">True to include messages an operator has already dealt with.</param>
+        /// <param name="take">Maximum rows; clamped to 1..200.</param>
+        IList<DeadLetterDto> ListDeadLetters(bool includeReplayed, int take);
+
+        /// <summary>
+        /// Records that an operator replayed a parked message, idempotently.
+        /// </summary>
+        /// <param name="deadLetterId">Row to mark.</param>
+        /// <param name="replayedBy">Name of the person who replayed it; required, because it is audited.</param>
+        /// <param name="actor">Who or what is recording the mark.</param>
+        DeadLetterResultDto MarkDeadLetterReplayed(long deadLetterId, string replayedBy, RadiologyActor actor);
+
+        /// <summary>
         /// Connectivity and backlog summary for the admin screen and the gateway probe. Never
         /// throws and never gated by a flag: it is the diagnostic that explains a gate.
         /// </summary>

@@ -198,6 +198,8 @@ public sealed class GatewayOptions
         public string OutboxPath { get; set; } = "api/Integration/Radiology/outbox";
         /// <summary>Where an inbound ORU^R01 is recorded. Separate from the outbox: the two directions fail apart.</summary>
         public string ReportPath { get; set; } = "api/Integration/Radiology/reports";
+        /// <summary>Where a refused message is parked. Separate from intake: parking must work even when intake refuses.</summary>
+        public string DeadLetterPath { get; set; } = "api/Integration/Radiology/deadletter";
     }
 
     /// <summary>Listener for <c>/health</c> and <c>/metrics</c>; ops-only, never public.</summary>
