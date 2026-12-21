@@ -707,9 +707,21 @@ Two gateway tests cover parking directly — the file is byte-identical to the m
 the same message leave one file. Five harness checks cover the EMR side (65 total): park, idempotent park,
 list, replay with a name, and a second replay that refuses to overwrite the first record.
 
-**Not proven:** the two admin endpoints have not been exercised over HTTP against a running EMR. They are
-covered by unit tests and by the service-level harness checks behind them, but the loopback route itself
-has no live evidence yet.
+**Proven over HTTP, against the real EMR (`DanpheEMR_Opensource`), 2026-12-21.** An `ORU^R01` was refused
+`MSA|AE|LIVE-ORU-1` with intake off and parked as `deadletter/a540129a…hl7`; `GET /admin/hl7` returned
+`parkedCount=1` with that reference; `POST /admin/hl7/replay {"deadLetterIds":[1],"replayedBy":"dawit-operator"}`
+returned `replayed:true`; the queue then read `parkedCount=0`; and the database held revision 1 of
+requisition 3 with the legacy report row at `pending`. Test rows, flags and the injected token were all
+removed afterwards.
+
+**One operational trap worth recording.** Every dead-letter call sits behind `EnsureEnabled`, which checks
+the master flag as well as its own. With `Radiology.Integration.Enabled = 0` — the state the earlier cleanup
+restored — parking silently failed: the file was written, the row was not, and because parking is best
+effort the only trace was a warning. Anyone enabling only `DeadLetter` will see an empty queue that is not
+empty. The master flag is not optional.
+
+**Also found by this run:** the two endpoints had been appended *after* `await app.RunAsync();` in
+`Program.cs`, so they compiled, read correctly, and were never mapped. A 404 was the only symptom.
 
 ---
 ## 9. Integration prerequisites

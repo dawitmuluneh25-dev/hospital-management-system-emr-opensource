@@ -462,43 +462,6 @@ if (options.DicomWeb.Enabled)
 
 app.Logger.LogInformation("Radiology gateway admin listener on {AdminUrl} (/health, /metrics, /admin/outbox).", adminUrl);
 
-await app.RunAsync();
-
-// Ordinary host shutdown. Probe mode above returns its failure count; a served host exits 0.
-return 0;
-
-/// <summary>True when the request arrived over loopback; the operator surface is local-only.</summary>
-static bool IsLoopback(Microsoft.AspNetCore.Http.HttpContext http)
-    => http.Connection.RemoteIpAddress is { } address && IPAddress.IsLoopback(address);
-
-/// <summary>
-/// True when the request carries the configured bearer token, compared in constant time.
-/// </summary>
-/// <remarks>
-/// A shared token is a blunt instrument, and it is the honest one here: the gateway has no identity
-/// provider for a modality, and the alternative — an unauthenticated store endpoint — is worse. Length
-/// is compared first because FixedTimeEquals throws on a length mismatch.
-/// </remarks>
-static bool HasValidToken(HttpContext http, string expected)
-{
-    string header = http.Request.Headers.Authorization.ToString();
-    const string Scheme = "Bearer ";
-
-    if (header.Length <= Scheme.Length || !header.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase))
-    {
-        return false;
-    }
-
-    byte[] presented = Encoding.UTF8.GetBytes(header[Scheme.Length..].Trim());
-    byte[] required = Encoding.UTF8.GetBytes(expected);
-
-    return presented.Length == required.Length
-        && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(presented, required);
-}
-
-/// <summary>Body of a re-queue request: everything, or an explicit list from <c>GET /admin/outbox</c>.</summary>
-/// <param name="All">Re-queue every dead letter.</param>
-/// <param name="InstancePaths">Dead-letter marker paths to re-queue, as returned by the listing.</param>
 // HL7 operator surface. Loopback-only like the DICOM queue beside it, and read-mostly: the only write is a
 // replay, which goes through the same EMR endpoints the live path uses rather than a second code path.
 app.MapGet("/admin/hl7", async (EmrIntegrationClient emr, HttpContext http) =>
@@ -628,6 +591,44 @@ app.MapPost("/admin/hl7/replay", async (
     return Results.Json(new { replayedBy, results });
 });
 
+
+await app.RunAsync();
+
+// Ordinary host shutdown. Probe mode above returns its failure count; a served host exits 0.
+return 0;
+
+/// <summary>True when the request arrived over loopback; the operator surface is local-only.</summary>
+static bool IsLoopback(Microsoft.AspNetCore.Http.HttpContext http)
+    => http.Connection.RemoteIpAddress is { } address && IPAddress.IsLoopback(address);
+
+/// <summary>
+/// True when the request carries the configured bearer token, compared in constant time.
+/// </summary>
+/// <remarks>
+/// A shared token is a blunt instrument, and it is the honest one here: the gateway has no identity
+/// provider for a modality, and the alternative — an unauthenticated store endpoint — is worse. Length
+/// is compared first because FixedTimeEquals throws on a length mismatch.
+/// </remarks>
+static bool HasValidToken(HttpContext http, string expected)
+{
+    string header = http.Request.Headers.Authorization.ToString();
+    const string Scheme = "Bearer ";
+
+    if (header.Length <= Scheme.Length || !header.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase))
+    {
+        return false;
+    }
+
+    byte[] presented = Encoding.UTF8.GetBytes(header[Scheme.Length..].Trim());
+    byte[] required = Encoding.UTF8.GetBytes(expected);
+
+    return presented.Length == required.Length
+        && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(presented, required);
+}
+
+/// <summary>Body of a re-queue request: everything, or an explicit list from <c>GET /admin/outbox</c>.</summary>
+/// <param name="All">Re-queue every dead letter.</param>
+/// <param name="InstancePaths">Dead-letter marker paths to re-queue, as returned by the listing.</param>
 public sealed record RequeueRequest(bool All, string[]? InstancePaths);
 
 /// <summary>Ids to replay, and who is doing it. The name is audited on each row.</summary>

@@ -425,6 +425,11 @@ A NAK an operator can only read about is half an answer. When this flag is on, a
 to `<Hl7:StorageDirectory>\deadletter\<sha256>.hl7` and a row is recorded in `RAD_INT_DeadLetter` — the table
 that until now had no writer.
 
+**Enable the master flag too.** Every dead-letter call passes through `EnsureEnabled`, which checks
+`Radiology.Integration.Enabled` as well as `Radiology.Integration.DeadLetter`. With the master flag off,
+parking writes the file but not the row, and because parking is best effort the only symptom is a warning —
+the queue then looks empty while the disk slowly fills. Proven the hard way on 2026-12-21.
+
 **Content addressing is the point.** The file is named by the SHA-256 of the message, so a sender that
 retries a message this gateway keeps refusing resolves to the same file and the same row. Without it, the
 queue an operator opens at 2 a.m. would be thirty identical lines.
