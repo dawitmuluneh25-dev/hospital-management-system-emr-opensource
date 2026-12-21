@@ -488,3 +488,70 @@ hl7rcv -b 127.0.0.1:2576 --directory .\oru-inbox
 `hl7rcv` writes each message under its message type and names the file after MSH-10. That is how the
 control-id rules in this section were found: a `:` in the id made a real receiver answer `AR` because it
 could not create the file, and the sanitised id is what the peer echoes back in MSA-2.
+### 3.13 Modality worklist (`Gateway:Mwl` + `Radiology.Integration.Worklist`)
+
+A scanner asks what it is scheduled to perform; the answer comes from the EMR's own requisitions. Two
+switches, because the read and the listener are separate decisions: the EMR flag decides whether a
+schedule may be published at all, the gateway section decides whether a port is open.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Gateway:Mwl:Enabled` | `false` | Starts the worklist listener at all |
+| `AeTitle` | `DANPHE_MWL` | AE title answered, max 16 characters |
+| `Port` | `4242` | **Must differ from `Gateway:Dicom:Port`** when both listeners run — two fo-dicom servers cannot share a port, and the collision surfaces as a startup failure that reads like a network fault |
+| `AllowedCallingAeTitles` | `[]` | **Empty means any caller.** The DICOM listener's convention is the opposite: there, an empty list is lab mode too, but a worklist names patients who have not been imaged yet, so production must list the modalities |
+| `ScheduledStationAeTitle` | *(empty)* | Station title told to the modality. Empty means the caller's own AE, which is what a single-room scanner expects and what makes its station filter match |
+| `ScheduledStationName` | `DANPHE` | Human label for the room, informational |
+| `LookBackDays` / `LookAheadDays` | `0` / `7` | Window used when a query carries no scheduled date (each 0..31) |
+| `MaxResults` | `200` | Items per C-FIND (1..500); also the EMR page size |
+| `ModalityOverrides` | `{}` | Per-site mapping from the EMR imaging-type name to a modality code, for master data the default rule reads wrongly. A bad value is a startup problem, not a runtime one |
+
+The EMR side is gated by `Radiology.Integration.Worklist` and exposed as
+`GET api/Integration/Radiology/worklist?modality=&from=&to=&accession=&patientId=&take=` with
+`yyyy-MM-dd` dates. Its own bounds: a 31-day window, a 2,000-row read and a 500-item return. A wider
+window is a `400` that says so, not a slow query.
+
+**Modality is derived, not stored.** `RAD_MST_ImagingType.ProcedureCoding` is empty in the shipped
+database and requisitions keep the type as free text (`X-ray`, `USG`, `CT-Sacan`), so
+`RadiologyModalityMap` maps names to codes: `MG`, `PT`, `BMD`, `RF`, `XA`, `US`, `CT`, `MR`, `NM`, `IO`
+and radiography to `CR`, falling back to the item's procedure code. An order that maps to nothing is
+**excluded and counted** in `UnmappedModalityCount` / `danphe_rig_mwl_unmapped_skipped_total` — an order
+missing from a worklist with no counter is an omission nobody can fix.
+
+**The rule the listener enforces.** Three outcomes, kept apart on purpose:
+
+| Situation | C-FIND answer |
+|---|---|
+| Items matched | one `Pending` response per item, then success |
+| Nothing booked in the window | success with no responses |
+| EMR unreachable, flag off, timeout | `ProcessingFailure` — never an empty success |
+
+An empty success tells the technologist the day is clear, so it is reserved for the case where it is
+true. `/health` reflects the same distinction: `queries` rising with `itemsReturned` at zero is an empty
+schedule; `failures` rising is a gateway that could not ask.
+
+Working lab configuration:
+
+```powershell
+# EMR side: publish the schedule (default off)
+# UPDATE dbo.CORE_CFG_Parameters SET ParameterValue='1'
+#  WHERE ParameterGroupName='Radiology' AND ParameterName IN
+#        ('Radiology.Integration.Enabled','Radiology.Integration.Worklist');
+
+# Gateway side
+$env:Gateway__Mwl__Enabled='true'
+$env:Gateway__Mwl__Port='4242'
+$env:Gateway__Mwl__LookAheadDays='7'
+
+# Query it with a real client (dcm4che), date keys in a file because -m is unreliable from PowerShell
+findscu -c DANPHE_MWL@127.0.0.1:4242 -b CT_ROOM1 -M MWL findscu-mwl-query.xml
+```
+
+Verified 2026-12-21 end to end against a hosted EMR: `status=ff00H` with `(0008,0050) RAD-00000003`,
+`(0008,0060) CT`, `(0010,0020) 2505000001`, `(0032,1060) CT SCAN`, `(0040,0002) 20250507`,
+`(0040,0003) 120140`, then final `status=0H`; `/health` `queries=2, itemsReturned=1, failures=0`.
+
+Two limits worth knowing before a site switches this on: the listener has **no TLS** yet (loopback or
+lab, access control is the caller allowlist plus the network rule), and `C-CANCEL` is not handled
+explicitly because fo-dicom 5.1's C-FIND provider interface takes no cancellation token — a cancelling
+scanner closes the association and the enumeration stops with it.

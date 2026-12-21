@@ -171,3 +171,29 @@ against the archive we will deploy.
   affected sections of `02-implementation-plan.md` rather than leaving both versions live.
 - Reversing a taken decision is allowed but must be recorded as a new row that supersedes the old one —
   never by editing history.
+
+## 4. Phase 5 addendum — no new decision was needed for the worklist
+
+The first Phase 5 slice (modality worklist) reached code without a further sign-off, and that is worth
+stating explicitly rather than leaving to inference:
+
+- **Order ownership** is already signed as EMR-owned until a RIS is procured, so `ORM^O01` intake has no
+  sender. Building it would have created a path whose only test is a message this team wrote.
+- **Report status ownership** is already signed as EMR-owned (Q2), so the worklist is a **read-only
+  projection** of requisitions. Nothing in it writes clinical state.
+- **Access control** for the listener follows the existing rule for DIMSE: AE-title allowlist plus the
+  network rule, with TLS still absent. That gap is recorded in `00-handoff.md` §8.13 and is a Phase 2/5
+  deployment dependency, not a new choice.
+
+One implementation rule was fixed here and should be treated as binding on later slices, because
+reversing it silently changes what a technologist sees:
+
+> **An order whose imaging type maps to no DICOM modality is excluded from the worklist and counted, and
+> a C-FIND that could not be answered returns `ProcessingFailure` rather than an empty success.**
+
+The reasoning, in one line each: a response without `(0008,0060)` is one a modality cannot match, so
+sending it would be noise; and an empty success tells a technologist the day is clear, which is only
+allowed to be true.
+
+If a site disagrees — for example because it wants unmapped orders returned so a console shows them —
+that is a decision for the radiology head to sign, recorded as a new row superseding this rule.

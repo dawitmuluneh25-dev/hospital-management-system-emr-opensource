@@ -1,7 +1,6 @@
 # Manifest
 
-Snapshot state: branch `master`, HEAD `35195140` (*Add repository-level .NET/Angular stack skill for
-coding agents*). 16 documents, one flat directory, no binaries, no generated files.
+Snapshot state: branch `master`, HEAD `07aa2505` (*Serve a modality worklist from the EMR's own requisitions*). 16 documents, one flat directory, no binaries, no generated files.
 
 ## Inventory
 
@@ -10,7 +9,7 @@ repository file, so the copy hash equals the source hash).
 
 | File | Type | Source in repository | Bytes | SHA-256 (first 12) |
 |---|---|---|---|---|
-| `00-handoff.md` | authored | — | 71,127 | — |
+| `00-handoff.md` | authored | — | 76,012 | — |
 | `01-project-requirements.md` | authored | — | 5,860 | — |
 | `02-implementation-plan.md` | snapshot | `Docs/Radiology-Integration-Implementation-Plan.md` | 55,453 | `BBBEDCB67B83` |
 | `03-repository-and-stack-context.md` | authored | — | 9,486 | — |
@@ -21,11 +20,11 @@ repository file, so the copy hash equals the source hash).
 | `08-data-mappings-and-schema.md` | snapshot | `.agents/skills/danphe-radiology-interop/references/data-mappings.md` | 7,764 | `A0DD33D972D1` |
 | `09-security-and-audit.md` | snapshot | `.agents/skills/danphe-radiology-interop/references/security-audit.md` | 6,818 | `B2EC9D10F2BF` |
 | `10-testing-and-operations.md` | snapshot | `.agents/skills/danphe-radiology-interop/references/testing-and-ops.md` | 6,706 | `4B1C93963E8D` |
-| `11-configuration-guide.md` | authored | — | 31,776 | — |
-| `12-decision-log.md` | authored | — | 18,660 | — |
+| `11-configuration-guide.md` | authored | — | 36,202 | — |
+| `12-decision-log.md` | authored | — | 20,293 | — |
 | `13-glossary.md` | authored | — | 6,533 | — |
 | `README.md` | authored | — | 6,327 | — |
-| `MANIFEST.md` | authored | — | 5,551 | — |
+| `MANIFEST.md` | authored | — | 5,544 | — |
 
 Total: 8 snapshots, 8 authored documents. Every snapshot hash above was confirmed equal to its source
 hash at the time of creation.
