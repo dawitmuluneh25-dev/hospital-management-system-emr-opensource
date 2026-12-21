@@ -540,10 +540,23 @@ if (options.Viewer.Enabled)
         IReadOnlyList<string> segments,
         string accept)
     {
-        if (!HasValidToken(http, options.Viewer.ApiToken))
+        // Two kinds of credential, one rule: an operator token can search and read anything, a viewer
+        // token can read exactly the study it names and nothing else. The study comes from the route
+        // rather than from the caller, so it cannot be talked out of the check.
+        string? requestedStudy = segments.Count > 1 && string.Equals(segments[0], "studies", StringComparison.Ordinal)
+            ? segments[1]
+            : null;
+
+        string bearer = http.Request.Headers.Authorization.ToString();
+        if (bearer.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            bearer = bearer.Substring("Bearer ".Length).Trim();
+        }
+
+        if (!ViewerTokenGate.TryAuthorise(bearer, options, requestedStudy, out _, out string refusal))
         {
             return Results.Json(
-                new { error = "A valid bearer token is required." },
+                new { error = refusal },
                 statusCode: StatusCodes.Status401Unauthorized);
         }
 
