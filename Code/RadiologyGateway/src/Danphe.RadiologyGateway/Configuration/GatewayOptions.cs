@@ -45,6 +45,9 @@ public sealed class GatewayOptions
     /// <summary>Outbound HL7 v2 result delivery (MLLP). Disabled by default.</summary>
     public Hl7OutboundOptions Hl7Outbound { get; set; } = new();
 
+    /// <summary>Modality worklist C-FIND SCP. Disabled by default.</summary>
+    public MwlOptions Mwl { get; set; } = new();
+
     /// <summary>
     /// Returns human-readable configuration problems. An empty list means the gateway can start
     /// and authenticate; anything else is reported on <c>/health</c> and logged at startup.
@@ -138,6 +141,10 @@ public sealed class GatewayOptions
         // result message carries the patient's name, date of birth and report text.
         problems.AddRange(Hl7Outbound.Validate());
 
+        // The worklist listener needs the C-STORE port only to avoid a bind conflict: two fo-dicom
+        // servers on one port is a startup failure that reads like a network fault.
+        problems.AddRange(Mwl.Validate(Dicom.Port, Dicom.Enabled));
+
         if (Reconciliation.Enabled && !Pacs.Enabled)
         {
             problems.Add("Gateway:Reconciliation requires Gateway:Pacs to be enabled: it queries the archive through the same endpoint.");
@@ -200,6 +207,9 @@ public sealed class GatewayOptions
         public string ReportPath { get; set; } = "api/Integration/Radiology/reports";
         /// <summary>Where a refused message is parked. Separate from intake: parking must work even when intake refuses.</summary>
         public string DeadLetterPath { get; set; } = "api/Integration/Radiology/deadletter";
+
+        /// <summary>Where a modality worklist query is answered (Phase 5).</summary>
+        public string WorklistPath { get; set; } = "api/Integration/Radiology/worklist";
     }
 
     /// <summary>Listener for <c>/health</c> and <c>/metrics</c>; ops-only, never public.</summary>

@@ -223,6 +223,53 @@ public sealed class EmrIntegrationClient
         return await ReadEnvelopeAsync<DeadLetterResultDto>(response, correlationId, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Reads the scheduled orders a modality asked for.
+    /// </summary>
+    /// <remarks>
+    /// A C-FIND response is built from this call, and a modality repeats it every few minutes, so this
+    /// is the hottest read in the gateway. Dates go over the wire as <c>yyyy-MM-dd</c> calendar dates:
+    /// the EMR schedules in hospital-local time and converting to UTC would move exams across midnight.
+    /// </remarks>
+    /// <param name="query">Modality, local-date window, and optional accession or patient filter.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public Task<WorklistResultDto> ListWorklistAsync(
+        WorklistQueryDto query,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+
+        var builder = new System.Text.StringBuilder(_options.Emr.WorklistPath.TrimEnd('/'));
+        builder.Append("?take=").Append(query.Take.ToString(CultureInfo.InvariantCulture));
+
+        if (!string.IsNullOrWhiteSpace(query.Modality))
+        {
+            builder.Append("&modality=").Append(Uri.EscapeDataString(query.Modality.Trim()));
+        }
+
+        if (query.FromDate.HasValue)
+        {
+            builder.Append("&from=").Append(query.FromDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        }
+
+        if (query.ToDate.HasValue)
+        {
+            builder.Append("&to=").Append(query.ToDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.AccessionNumber))
+        {
+            builder.Append("&accession=").Append(Uri.EscapeDataString(query.AccessionNumber.Trim()));
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.PatientId))
+        {
+            builder.Append("&patientId=").Append(Uri.EscapeDataString(query.PatientId.Trim()));
+        }
+
+        return GetAsync<WorklistResultDto>(builder.ToString(), cancellationToken);
+    }
+
     private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)
     {
         string correlationId = Guid.NewGuid().ToString("N");

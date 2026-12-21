@@ -979,3 +979,76 @@ shared legacy `AuditDbContext`.
 The same trap existed in the gateway: a relative `Gateway:Dicom:StorageDirectory` resolved against the
 working directory, so a Windows Service and a console launch would stage patient imaging data in
 different places. `DicomInbox` now anchors relative paths to `AppContext.BaseDirectory`.
+
+---
+
+### 8.13 Modality worklist: the technologist sees the schedule (2026-12-21)
+
+Phase 5 starts with the worklist rather than with ORM^O01, because it is the only clause of the phase
+that has clinical value with no RIS in the building. The signed order-ownership decision leaves order
+creation in the EMR until a RIS is procured, so an inbound ORM has no sender and an outbound one has no
+receiver; a worklist has a consumer today, which is the scanner in the room.
+
+| Piece | Where | Role |
+|---|---|---|
+| `WorklistDtos.cs` | contracts | Query, item and result; dates are hospital-local calendar dates, not UTC |
+| `RadiologyModalityMap` | contracts | The one rule that turns `X-ray`, `USG`, `CT-Sacan` into `CR`, `US`, `CT` |
+| `ListWorklist` + `GET .../worklist` | EMR | Requisitions joined to `PAT_Patient`, bounded window and row cap, flag-gated |
+| `MwlWorklistService`, `MwlScp`, `MwlHost` | gateway | C-FIND and C-ECHO on their own port, query keys to EMR query, item to dataset |
+| `Gateway:Mwl` | configuration | Disabled by default; separate AE title and port from C-STORE |
+
+**Why the mapping is a shared rule.** `RAD_MST_ImagingType.ProcedureCoding` is empty in the shipped
+database and the requisition stores the type as free text written by whoever created the order — this
+database holds `X-ray`, `USG` and `CT-Sacan` (sic) against master rows named `X-RAY`, `USG` and `MRI`.
+A worklist cannot be built from that without a rule, and a rule copied into three call sites is how two
+components disagree about what a CT is. It is generous on reading and strict on failing: an order whose
+type and procedure code both map to nothing is **excluded and counted**, never sent without (0008,0060),
+because a modality that cannot match it would silently drop it anyway.
+
+**The rule that matters in the SCP.** A failure is never answered as an empty list. An empty C-FIND
+success tells a technologist they have no patients, and they believe it, so the three outcomes are kept
+apart: matching items, no items, and a query that could not be answered (`ProcessingFailure`, which a
+modality displays as an error). `/health` separates them too — `queries` with `itemsReturned` at zero is
+"nothing booked", rising `failures` is "could not ask".
+
+**Proven live, third-party client end to end.** A hosted `DanpheEMR.exe` on `http://127.0.0.1:5099` with
+`Radiology.Integration.Enabled` and `Radiology.Integration.Worklist` on, and the gateway started with
+`Gateway:Mwl:Enabled=true`, `Gateway:Mwl:Port=4242`:
+
+```
+findscu -c DANPHE_MWL@127.0.0.1:4242 -b CT_ROOM1 -M MWL findscu-mwl-query.xml
+  >> A-ASSOCIATE-AC  (calledAET DANPHE_MWL, callingAET CT_ROOM1, implicit VR LE accepted)
+  >> C-FIND-RSP status=ff00H  (0008,0050) RAD-00000003
+                              (0008,0060) CT
+                              (0010,0010) ^Test
+                              (0010,0020) 2505000001
+                              (0032,1060) CT SCAN
+                             >(0040,0002) 20250507  >(0040,0003) 120140
+  >> C-FIND-RSP status=0H     (final success)
+```
+
+`/health` after the run: `queries=2`, `itemsReturned=1`, `failures=0`, `unmappedSkipped=0`,
+`status=Healthy`. The patient name `^Test` is the designed output for this data: the row's stored last
+name is a literal `.`, which is treated as "not recorded" rather than printed as a family name.
+
+The first query in that session used the toolkit's own `mwl.xml`, which carries no date keys; it fell
+back to the configured window (today .. +7 days) and correctly returned zero items. Only the dated
+query matches, because the single unscanned order in this database is scheduled in May 2025.
+
+**Suite and harness.** Gateway 189/189 (11 new: tag mapping, absent-field omission, VR clipping,
+priority clamping, query-key reading, live C-FIND for matches, failure-not-empty, station filter, query
+window, C-ECHO). EMR harness 78/78 against real SQL (13 new).
+
+**Honest limits.**
+
+- TLS on the worklist port does not exist yet; the listener is loopback-or-lab like the others, and its
+  access control is the caller allowlist plus the network rule.
+- The EMR reads up to 2,000 rows for the window and filters modality in memory, because modality is a
+  rule over free text rather than a column. The correct fix is a modality column on the imaging-type
+  master; until then a very large schedule reports `Truncated` rather than pretending to be complete.
+- C-CANCEL is not handled explicitly: fo-dicom 5.1's C-FIND provider interface takes no cancellation
+  token, so a scanner that cancels ends the association and the enumeration stops with it.
+- `Gateway:Mwl:ModalityOverrides` is implemented and validated but no site has needed it yet.
+
+**Still open in Phase 5:** ORM^O01 in either direction, the order/report ownership switch, and the
+optional re-push of legacy `DCM_DicomFiles` blobs into the PACS with the `StorageBackend` flip.

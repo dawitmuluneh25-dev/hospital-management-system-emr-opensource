@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Worklist query keys for dcm4che findscu, used to prove the gateway's C-FIND SCP against a real
+  third-party client. The date range names a week in May 2025 because that is where the only
+  unscanned requisition in the development database is scheduled; a query with no date falls back to
+  the gateway's configured window (today .. +7 days) and correctly returns nothing.
+
+  Usage:
+    findscu -c DANPHE_MWL@127.0.0.1:4242 -b CT_ROOM1 -M MWL findscu-mwl-query.xml
+-->
+<NativeDicomModel xml:space="preserve">
+    <DicomAttribute keyword="AccessionNumber" tag="00080050" vr="SH"/>
+    <DicomAttribute keyword="ReferringPhysicianName" tag="00080090" vr="PN"/>
+    <DicomAttribute keyword="PatientName" tag="00100010" vr="PN"/>
+    <DicomAttribute keyword="PatientID" tag="00100020" vr="LO"/>
+    <DicomAttribute keyword="PatientBirthDate" tag="00100030" vr="DA"/>
+    <DicomAttribute keyword="PatientSex" tag="00100040" vr="CS"/>
+    <DicomAttribute keyword="RequestedProcedureDescription" tag="00321060" vr="LO"/>
+    <DicomAttribute keyword="AdmissionID" tag="00380010" vr="LO"/>
+    <DicomAttribute keyword="ScheduledProcedureStepSequence" tag="00400100" vr="SQ">
+        <Item number="1">
+            <DicomAttribute keyword="Modality" tag="00080060" vr="CS"/>
+            <DicomAttribute keyword="ScheduledProcedureStepStartDate" tag="00400002" vr="DA">
+                <Value number="1">20250501-20250531</Value>
+            </DicomAttribute>
+            <DicomAttribute keyword="ScheduledProcedureStepDescription" tag="00400007" vr="LO"/>
+            <DicomAttribute keyword="ScheduledProcedureStepID" tag="00400009" vr="SH"/>
+            <DicomAttribute keyword="ScheduledStationAETitle" tag="00400001" vr="AE"/>
+            <DicomAttribute keyword="ScheduledStationName" tag="00400010" vr="SH"/>
+        </Item>
+    </DicomAttribute>
+    <DicomAttribute keyword="RequestedProcedureID" tag="00401001" vr="SH"/>
+</NativeDicomModel>

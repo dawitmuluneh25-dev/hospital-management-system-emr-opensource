@@ -65,6 +65,14 @@ namespace DanpheEMR.Contracts.Radiology
         /// </summary>
         public const string DeadLetter = "Radiology.Integration.DeadLetter";
 
+        /// <summary>
+        /// Modality worklist reads: a scanner asking what it is scheduled to perform. Separate from
+        /// <see cref="StudyRegistration"/> because the two directions carry different data — a worklist
+        /// response names patients who have not been imaged yet, so a site may want studies recorded
+        /// before it is willing to publish a schedule.
+        /// </summary>
+        public const string Worklist = "Radiology.Integration.Worklist";
+
         /// <summary>Every flag key declared here, for diagnostics and the admin health screen.</summary>
         public static readonly string[] All =
         {
@@ -77,7 +85,8 @@ namespace DanpheEMR.Contracts.Radiology
             AdtUpdates,
             ResultDelivery,
             ReportIntake,
-            DeadLetter
+            DeadLetter,
+            Worklist
         };
     }
 }

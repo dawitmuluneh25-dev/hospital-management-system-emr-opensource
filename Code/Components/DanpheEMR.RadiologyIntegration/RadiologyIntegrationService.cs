@@ -47,6 +47,15 @@ namespace DanpheEMR.RadiologyIntegration
         // as PENDING, because "retry" is an instruction and "pending" is a state.
         private const string PayloadTypeOruR01 = "ORU_R01";
         private const int MaxReportTextLength = 200000;
+
+        // Worklist bounds. The window and the row cap exist because a C-FIND is an unauthenticated
+        // read against the clinical database: a scanner repeating a month-wide query every ten
+        // seconds must not be able to turn that into a full table scan.
+        private const int DefaultWorklistLookAheadDays = 1;
+        private const int MaxWorklistWindowDays = 31;
+        private const int DefaultWorklistTake = 100;
+        private const int MaxWorklistTake = 500;
+        private const int MaxWorklistScanRows = 2000;
         private const string DefaultDestination = "RIS";
         private const string VerdictSent = "SENT";
         private const string VerdictRetry = "RETRY";
@@ -1091,6 +1100,133 @@ namespace DanpheEMR.RadiologyIntegration
         }
 
         /// <inheritdoc />
+        public WorklistResultDto ListWorklist(WorklistQueryDto query)
+        {
+            if (query == null)
+            {
+                throw new RadiologyIntegrationValidationException("A worklist query is required.");
+            }
+
+            DateTime from = (query.FromDate ?? DateTime.Today).Date;
+            DateTime to = (query.ToDate ?? from.AddDays(DefaultWorklistLookAheadDays)).Date;
+
+            if (to < from)
+            {
+                throw new RadiologyIntegrationValidationException(
+                    "ToDate is before FromDate: a worklist window has to move forwards.");
+            }
+
+            int windowDays = (int)(to - from).TotalDays + 1;
+            if (windowDays > MaxWorklistWindowDays)
+            {
+                throw new RadiologyIntegrationValidationException(
+                    "A worklist window of " + windowDays.ToString(CultureInfo.InvariantCulture)
+                    + " days is wider than the " + MaxWorklistWindowDays.ToString(CultureInfo.InvariantCulture)
+                    + "-day maximum. A modality that asks for a year is asking the clinical database to scan a year.");
+            }
+
+            int take = query.Take <= 0 ? DefaultWorklistTake : Math.Min(query.Take, MaxWorklistTake);
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                EnsureEnabled(db, RadiologyFlagKeys.Worklist);
+
+                // An accession that does not name a requisition is not an error: a modality probing for
+                // an order the EMR does not have gets an empty list, which is what C-FIND success with
+                // no matches means. A typo therefore looks like "not scheduled", never like a failure.
+                int? requisitionId = null;
+                if (!string.IsNullOrWhiteSpace(query.AccessionNumber))
+                {
+                    requisitionId = TryParseAccession(query.AccessionNumber);
+                    if (!requisitionId.HasValue)
+                    {
+                        return new WorklistResultDto { AppliedFromDate = from, AppliedToDate = to };
+                    }
+                }
+
+                List<SqlParameter> parameters = new List<SqlParameter>
+                {
+                    new SqlParameter("@from", from),
+                    new SqlParameter("@to", to.AddDays(1)),
+                    new SqlParameter("@scan", MaxWorklistScanRows)
+                };
+
+                string where = " WHERE r.IsActive = 1"
+                               + " AND ISNULL(r.IsScanned, 0) = 0"
+                               + " AND r.BillCancelledOn IS NULL"
+                               + " AND r.ImagingDate >= @from AND r.ImagingDate < @to";
+
+                if (requisitionId.HasValue)
+                {
+                    where += " AND r.ImagingRequisitionId = @requisitionId";
+                    parameters.Add(new SqlParameter("@requisitionId", requisitionId.Value));
+                }
+
+                if (!string.IsNullOrWhiteSpace(query.PatientId))
+                {
+                    where += " AND p.PatientCode = @patientCode";
+                    parameters.Add(new SqlParameter("@patientCode", query.PatientId.Trim()));
+                }
+
+                // The row cap is a table-protection limit, not a page size: it bounds what one C-FIND
+                // can ask the clinical database to read. Modality filtering happens after the read
+                // because the mapping is a rule over free text, not a column, so `Truncated` is
+                // reported rather than silently shortening the schedule.
+                string sql =
+                    "SELECT TOP (@scan) r.ImagingRequisitionId AS ImagingRequisitionId,"
+                    + " r.ImagingTypeName AS ImagingTypeName, r.ImagingItemName AS ImagingItemName,"
+                    + " r.ProcedureCode AS ProcedureCode, r.ImagingDate AS ImagingDate, r.Urgency AS Urgency,"
+                    + " r.PrescriberName AS PrescriberName, r.WardName AS WardName,"
+                    + " r.PatientVisitId AS PatientVisitId, p.PatientCode AS PatientCode,"
+                    + " p.FirstName AS FirstName, p.MiddleName AS MiddleName, p.LastName AS LastName,"
+                    + " p.Gender AS Gender, p.DateOfBirth AS DateOfBirth"
+                    + " FROM dbo.RAD_PatientImagingRequisition r"
+                    + " LEFT JOIN dbo.PAT_Patient p ON p.PatientId = r.PatientId"
+                    + where
+                    + " ORDER BY r.ImagingDate ASC, r.ImagingRequisitionId ASC";
+
+                List<WorklistRow> rows = db.Database.SqlQuery<WorklistRow>(sql, parameters.ToArray()).ToList();
+
+                WorklistResultDto result = new WorklistResultDto
+                {
+                    AppliedFromDate = from,
+                    AppliedToDate = to,
+                    Truncated = rows.Count >= MaxWorklistScanRows
+                };
+
+                string wantedModality = string.IsNullOrWhiteSpace(query.Modality)
+                    ? null
+                    : query.Modality.Trim().ToUpperInvariant();
+
+                foreach (WorklistRow row in rows)
+                {
+                    string modality;
+                    if (!RadiologyModalityMap.TryResolve(row.ImagingTypeName, row.ProcedureCode, out modality))
+                    {
+                        // Counted, not dropped quietly: the order exists and is scheduled, and someone
+                        // has to fix the master data before the room can see it.
+                        result.UnmappedModalityCount++;
+                        continue;
+                    }
+
+                    if (wantedModality != null && !string.Equals(modality, wantedModality, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    result.Items.Add(ToWorklistItem(row, modality));
+
+                    if (result.Items.Count >= take)
+                    {
+                        break;
+                    }
+                }
+
+                return result;
+            }
+        }
+
+        /// <inheritdoc />
         public IntegrationHealthDto GetHealth()
         {
             IntegrationHealthDto health = new IntegrationHealthDto
@@ -1324,6 +1460,183 @@ namespace DanpheEMR.RadiologyIntegration
                 new SqlParameter("@requisitionId", requisitionId)).Single();
 
             return count > 0;
+        }
+
+        /// <summary>
+        /// One scheduled order as the worklist SQL returns it. A plain row type because EF6
+        /// <c>SqlQuery</c> materialises into properties, and because the integration project must not
+        /// reference the legacy ServerModel.
+        /// </summary>
+        private sealed class WorklistRow
+        {
+            public int ImagingRequisitionId { get; set; }
+            public string ImagingTypeName { get; set; }
+            public string ImagingItemName { get; set; }
+            public string ProcedureCode { get; set; }
+            public DateTime? ImagingDate { get; set; }
+            public string Urgency { get; set; }
+            public string PrescriberName { get; set; }
+            public string WardName { get; set; }
+            public int? PatientVisitId { get; set; }
+            public string PatientCode { get; set; }
+            public string FirstName { get; set; }
+            public string MiddleName { get; set; }
+            public string LastName { get; set; }
+            public string Gender { get; set; }
+            public DateTime? DateOfBirth { get; set; }
+        }
+
+        /// <summary>Turns one scheduled order into the worklist item the gateway maps to DICOM tags.</summary>
+        private static WorklistItemDto ToWorklistItem(WorklistRow row, string modality)
+        {
+            string accession = RadiologyConstants.FormatAccession(row.ImagingRequisitionId);
+
+            return new WorklistItemDto
+            {
+                ImagingRequisitionId = row.ImagingRequisitionId,
+                AccessionNumber = accession,
+                ScheduledProcedureStepId = Trim(accession + "-1", 16),
+                PatientId = Trim(row.PatientCode, 64),
+                PatientName = FormatDicomPersonName(row.LastName, row.FirstName, row.MiddleName),
+                BirthDate = row.DateOfBirth.HasValue
+                    ? row.DateOfBirth.Value.ToString("yyyyMMdd", CultureInfo.InvariantCulture)
+                    : null,
+                Sex = MapSex(row.Gender),
+                Modality = modality,
+                ImagingTypeName = Trim(row.ImagingTypeName, 64),
+                ScheduledStart = row.ImagingDate ?? DateTime.MinValue,
+                RequestedProcedureDescription = Trim(row.ImagingItemName, 64),
+                RequestedProcedureId = Trim(accession, 16),
+                ProcedureCode = Trim(row.ProcedureCode, 16),
+                ReferringPhysicianName = FormatDicomPersonName(row.PrescriberName, null, null),
+                Priority = MapPriority(row.Urgency),
+                Location = Trim(row.WardName, 16),
+                AdmissionId = row.PatientVisitId.HasValue
+                    ? row.PatientVisitId.Value.ToString(CultureInfo.InvariantCulture)
+                    : null
+            };
+        }
+
+        /// <summary>
+        /// Writes a DICOM person name as <c>Family^Given^Middle</c>, dropping placeholder values the
+        /// EMR uses for "unknown" (a literal <c>.</c> is the shipped default for a missing last name).
+        /// </summary>
+        /// <remarks>
+        /// Empty components are kept as empty positions rather than collapsed, so <c>.|Test|</c> becomes
+        /// <c>^Test</c> — "given name Test, family name not recorded" — instead of <c>Test</c>, which a
+        /// DICOM reader would print as a family name that the patient does not have.
+        /// </remarks>
+        private static string FormatDicomPersonName(string family, string given, string middle)
+        {
+            string[] parts = { CleanNamePart(family), CleanNamePart(given), CleanNamePart(middle) };
+
+            int lastNonEmpty = -1;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (parts[i].Length > 0)
+                {
+                    lastNonEmpty = i;
+                }
+            }
+
+            if (lastNonEmpty < 0)
+            {
+                return null;
+            }
+
+            string joined = string.Join("^", parts, 0, lastNonEmpty + 1);
+
+            // '=' separates name components inside a DICOM person name and '^' is the separator itself;
+            // either one inside a value corrupts the parse. The EMR's free-text prescriber names can
+            // contain both.
+            joined = joined.Replace("^=", "^").Replace("=", " ");
+
+            return Trim(joined, 64);
+        }
+
+        private static string CleanNamePart(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = value.Trim();
+            if (trimmed == "." || trimmed == "-" || string.Equals(trimmed, "NA", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "N/A", StringComparison.OrdinalIgnoreCase))
+            {
+                return string.Empty;
+            }
+
+            return trimmed;
+        }
+
+        /// <summary>Maps the EMR's gender vocabulary to DICOM sex. Unrecognised values become <c>O</c>, never a guess.</summary>
+        private static string MapSex(string gender)
+        {
+            if (string.IsNullOrWhiteSpace(gender))
+            {
+                return null;
+            }
+
+            string value = gender.Trim();
+
+            if (value.StartsWith("M", StringComparison.OrdinalIgnoreCase))
+            {
+                return "M";
+            }
+
+            if (value.StartsWith("F", StringComparison.OrdinalIgnoreCase))
+            {
+                return "F";
+            }
+
+            return "O";
+        }
+
+        /// <summary>Maps the requisition's urgency to DICOM requested-procedure priority.</summary>
+        private static string MapPriority(string urgency)
+        {
+            if (string.IsNullOrWhiteSpace(urgency))
+            {
+                return "ROUTINE";
+            }
+
+            string value = urgency.Trim();
+
+            if (value.IndexOf("STAT", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "STAT";
+            }
+
+            if (value.IndexOf("URGENT", StringComparison.OrdinalIgnoreCase) >= 0
+                || value.IndexOf("EMERG", StringComparison.OrdinalIgnoreCase) >= 0
+                || value.IndexOf("HIGH", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "HIGH";
+            }
+
+            return "ROUTINE";
+        }
+
+        /// <summary>Parses <c>RAD-{id}</c>; null when the value is not that shape.</summary>
+        private static int? TryParseAccession(string accession)
+        {
+            string value = (accession ?? string.Empty).Trim();
+
+            if (!value.StartsWith(RadiologyConstants.AccessionPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            string digits = value.Substring(RadiologyConstants.AccessionPrefix.Length);
+
+            if (int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed) && parsed > 0)
+            {
+                return parsed;
+            }
+
+            return null;
         }
 
         private static string ResolveAccession(StudyRegistrationDto dto, int? requisitionId)
@@ -1598,14 +1911,12 @@ namespace DanpheEMR.RadiologyIntegration
                     "AccessionNumber is required: it names the order this result answers.");
             }
 
-            if (value.StartsWith(RadiologyConstants.AccessionPrefix, StringComparison.OrdinalIgnoreCase))
+            // One parser for every accession in this project: a second copy is how two paths end up
+            // disagreeing about whether RAD-42 and RAD-00000042 name the same order.
+            int? parsedId = TryParseAccession(value);
+            if (parsedId.HasValue && RequisitionExists(db, parsedId.Value))
             {
-                string digits = value.Substring(RadiologyConstants.AccessionPrefix.Length);
-                if (int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed)
-                    && RequisitionExists(db, parsed))
-                {
-                    return parsed;
-                }
+                return parsedId.Value;
             }
 
             throw new RadiologyIntegrationValidationException(

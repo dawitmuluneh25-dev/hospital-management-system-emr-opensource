@@ -60,6 +60,7 @@ builder.Services.AddHostedService<EmrHeartbeatService>();
 builder.Services.AddSingleton<DicomScpState>();
 builder.Services.AddSingleton<DicomWebState>();
 builder.Services.AddSingleton<Hl7State>();
+builder.Services.AddSingleton<MwlState>();
 builder.Services.AddSingleton<Hl7Inbox>();
 builder.Services.AddSingleton<DicomForwardState>();
 builder.Services.TryAddSingleton<DicomInbox>();
@@ -87,21 +88,40 @@ builder.Services.AddSingleton<ResultDeliveryState>();
 builder.Services.AddSingleton<MllpClient>();
 builder.Services.AddSingleton<Hl7DeadLetterStore>();
 builder.Services.AddHostedService<ResultDeliveryService>();
+// Modality worklist (Phase 5): a scanner asks what it is scheduled to perform, and the answer comes
+// from the EMR's own requisitions. Separate listener and separate port from C-STORE on purpose.
+builder.Services.AddSingleton<MwlWorklistService>();
+builder.Services.AddHostedService<MwlHost>();
 
 WebApplication app = builder.Build();
 
-if (app.Services.GetRequiredService<IOptions<GatewayOptions>>().Value.Dicom.Enabled)
+GatewayOptions dicomOptions = app.Services.GetRequiredService<IOptions<GatewayOptions>>().Value;
+
+if (dicomOptions.Dicom.Enabled || dicomOptions.Mwl.Enabled)
 {
     // fo-dicom resolves the SCP's constructor from its own global container, so the app's
     // singletons are registered into it by instance — that is what keeps the counters shared
     // between the listener, the retry loop and /health.
+    //
+    // Built once for both listeners: fo-dicom's container is process-wide, so a second Build() would
+    // replace the first one's registrations and leave the C-STORE SCP resolving a worklist state.
     new DicomSetupBuilder()
-        .RegisterServices(services => services
-            .AddFellowOakDicom()
-            .AddLogging()
-            .AddSingleton(app.Services.GetRequiredService<DicomInbox>())
-            .AddSingleton(app.Services.GetRequiredService<DicomScpState>())
-            .AddSingleton(app.Services.GetRequiredService<IOptions<GatewayOptions>>()))
+        .RegisterServices(services =>
+        {
+            services
+                .AddFellowOakDicom()
+                .AddLogging()
+                .AddSingleton(app.Services.GetRequiredService<DicomInbox>())
+                .AddSingleton(app.Services.GetRequiredService<DicomScpState>())
+                .AddSingleton(app.Services.GetRequiredService<IOptions<GatewayOptions>>());
+
+            if (dicomOptions.Mwl.Enabled)
+            {
+                services
+                    .AddSingleton(app.Services.GetRequiredService<MwlState>())
+                    .AddSingleton(app.Services.GetRequiredService<MwlWorklistService>());
+            }
+        })
         .SkipValidation()
         .Build();
 }
@@ -130,6 +150,7 @@ app.MapGet("/health", (
     DicomWebState dicomWeb,
     Hl7State hl7,
     ResultDeliveryState hl7Outbound,
+    MwlState mwl,
     DicomForwardState forward,
     DicomForwardQueue forwardQueue,
     ReconciliationState reconciliation,
@@ -223,6 +244,19 @@ app.MapGet("/health", (
             lastSuccessUtc = hl7Outbound.LastSuccessUtc,
             lastError = hl7Outbound.LastError
         },
+        worklist = new
+        {
+            enabled = gateway.Value.Mwl.Enabled,
+            listening = mwl.Listening,
+            aeTitle = mwl.AeTitle,
+            port = mwl.Port,
+            queries = mwl.Queries,
+            itemsReturned = mwl.ItemsReturned,
+            failures = mwl.Failures,
+            unmappedSkipped = mwl.UnmappedSkipped,
+            lastQueryUtc = mwl.LastQueryUtc,
+            lastError = mwl.LastError
+        },
         pacs = new
         {
             enabled = gateway.Value.Pacs.Enabled,
@@ -279,6 +313,7 @@ app.MapGet("/metrics", (
     DicomForwardQueue forwardQueue,
     ReconciliationState reconciliationState,
     ResultDeliveryState hl7OutboundState,
+    MwlState mwlState,
     ServiceTokenProvider tokens,
     IOptions<GatewayOptions> gateway,
     TimeProvider clock) =>
@@ -325,6 +360,11 @@ app.MapGet("/metrics", (
     Append("danphe_rig_hl7_outbound_sent_total", hl7OutboundState.Sent, "Results the RIS acknowledged with AA.");
     Append("danphe_rig_hl7_outbound_failures_total", hl7OutboundState.Failures, "Delivery attempts that did not land and remain queued.");
     Append("danphe_rig_hl7_outbound_dead_lettered_total", hl7OutboundState.DeadLettered, "Results parked because retries were exhausted or the payload could not be sent.");
+    Append("danphe_rig_mwl_listening", mwlState.Listening ? 1 : 0, "1 when the modality worklist listener is bound.");
+    Append("danphe_rig_mwl_queries_total", mwlState.Queries, "C-FIND worklist requests answered.");
+    Append("danphe_rig_mwl_items_returned_total", mwlState.ItemsReturned, "Scheduled steps returned across all worklist responses.");
+    Append("danphe_rig_mwl_failures_total", mwlState.Failures, "Worklist requests answered with a failure rather than an empty list.");
+    Append("danphe_rig_mwl_unmapped_skipped_total", mwlState.UnmappedSkipped, "Scheduled orders skipped because their imaging type maps to no DICOM modality.");
 
     return Results.Text(builder.ToString(), "text/plain; version=0.0.4");
 });

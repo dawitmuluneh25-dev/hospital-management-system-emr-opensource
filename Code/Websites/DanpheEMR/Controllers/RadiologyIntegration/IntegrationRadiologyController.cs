@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using DanpheEMR.CommonTypes;
 using DanpheEMR.Contracts.Radiology;
 using DanpheEMR.Filters;
@@ -215,6 +216,51 @@ namespace DanpheEMR.Controllers.RadiologyIntegration
         }
 
         /// <summary>
+        /// Scheduled imaging orders for a modality worklist, oldest first.
+        /// </summary>
+        /// <param name="modality">DICOM modality code the caller wants; omit for every room.</param>
+        /// <param name="from">First local date, <c>yyyy-MM-dd</c>. Defaults to today.</param>
+        /// <param name="to">Last local date, <c>yyyy-MM-dd</c>, inclusive.</param>
+        /// <param name="accession">Exact accession, <c>RAD-{id}</c>.</param>
+        /// <param name="patientId">Exact hospital patient code.</param>
+        /// <param name="take">Maximum items, clamped to 1..500.</param>
+        /// <remarks>
+        /// Dates are strings rather than <c>DateTime</c> parameters so a malformed value is a 400 that
+        /// names the field, instead of a model-binding default of <c>0001-01-01</c> that silently
+        /// returns an empty schedule.
+        /// </remarks>
+        [HttpGet("worklist")]
+        [ServiceIdentity(RequiredScopes = new[] { RadiologyScopes.IntegrationRead })]
+        public IActionResult ListWorklist(
+            [FromQuery] string modality = null,
+            [FromQuery] string from = null,
+            [FromQuery] string to = null,
+            [FromQuery] string accession = null,
+            [FromQuery] string patientId = null,
+            [FromQuery] int take = 100)
+        {
+            DateTime? fromDate;
+            DateTime? toDate;
+
+            if (!TryParseLocalDate(from, out fromDate, "from") || !TryParseLocalDate(to, out toDate, "to"))
+            {
+                return BadRequestEnvelope("from and to must be calendar dates in yyyy-MM-dd form.");
+            }
+
+            WorklistQueryDto query = new WorklistQueryDto
+            {
+                Modality = modality,
+                FromDate = fromDate,
+                ToDate = toDate,
+                AccessionNumber = accession,
+                PatientId = patientId,
+                Take = take
+            };
+
+            return Execute(() => _service.ListWorklist(query), "ListWorklist");
+        }
+
+        /// <summary>
         /// Integration health and backlog summary. Read-only and never flag-gated, so a gateway can
         /// always learn *why* its other calls are being refused.
         /// </summary>
@@ -250,6 +296,54 @@ namespace DanpheEMR.Controllers.RadiologyIntegration
                     ? Guid.NewGuid().ToString("N")
                     : supplied.Trim();
             }
+        }
+
+        /// <summary>
+        /// Parses a <c>yyyy-MM-dd</c> query value as a hospital-local calendar date.
+        /// </summary>
+        /// <param name="value">Raw query value; empty means "not supplied".</param>
+        /// <param name="parsed">The date when this returns true.</param>
+        /// <param name="field">Field name, used in the log line rather than in the response.</param>
+        private bool TryParseLocalDate(string value, out DateTime? parsed, string field)
+        {
+            parsed = null;
+
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return true;
+            }
+
+            if (DateTime.TryParseExact(
+                value.Trim(),
+                "yyyy-MM-dd",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out DateTime date))
+            {
+                parsed = date.Date;
+                return true;
+            }
+
+            Log.ForContext("Interface", IntegrationName)
+                .Warning("Worklist query rejected: {Field}='{Value}' is not yyyy-MM-dd.", field, value);
+
+            return false;
+        }
+
+        /// <summary>House envelope for a request rejected before the service is called.</summary>
+        private IActionResult BadRequestEnvelope(string message)
+        {
+            string correlationId = CorrelationId;
+            Response.Headers[RadiologyConstants.CorrelationIdHeader] = correlationId;
+
+            return new ObjectResult(new DanpheHTTPResponse<object>
+            {
+                Status = "Failed",
+                ErrorMessage = message
+            })
+            {
+                StatusCode = 400
+            };
         }
 
         private IActionResult Execute<T>(Func<T> action, string operation)

@@ -191,6 +191,23 @@ namespace DanpheEMR.RadiologyIntegration
         DeadLetterResultDto MarkDeadLetterReplayed(long deadLetterId, string replayedBy, RadiologyActor actor);
 
         /// <summary>
+        /// Scheduled imaging orders for a modality worklist, oldest first.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// A read, but a gated one: <see cref="RadiologyFlagKeys.Worklist"/> defaults to off because the
+        /// answer names patients who have not been imaged yet.
+        /// </para>
+        /// <para>
+        /// The window is bounded by the service, not the caller. Orders whose imaging type maps to no
+        /// DICOM modality are excluded and counted, because a response without (0008,0060) is one a
+        /// modality cannot match — but an omission the caller cannot see is an omission nobody fixes.
+        /// </para>
+        /// </remarks>
+        /// <param name="query">Modality, local-date window, and optional accession or patient filter.</param>
+        WorklistResultDto ListWorklist(WorklistQueryDto query);
+
+        /// <summary>
         /// Connectivity and backlog summary for the admin screen and the gateway probe. Never
         /// throws and never gated by a flag: it is the diagnostic that explains a gate.
         /// </summary>

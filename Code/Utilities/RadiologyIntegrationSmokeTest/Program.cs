@@ -21,6 +21,9 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
         private const string StudyUidUnmatched = "9.9.9.1.20260101.2";
         private const int RequisitionId = 1;
 
+        /// <summary>The local date the worklist fixture is scheduled on.</summary>
+        private static readonly DateTime WorklistDay = new DateTime(2026, 12, 21);
+
         private static int _failures;
         private static int _checks;
 
@@ -269,6 +272,10 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
 
                 DeadLetterResultDto replayedTwice = service.MarkDeadLetterReplayed(parked.DeadLetterId, "smoke-operator", gateway);
                 Check("replaying twice does not overwrite the first record", !replayedTwice.Replayed, replayedTwice.Message);
+
+                // Phase 5: the modality worklist reads the requisition table the legacy screens write.
+                CheckWorklist(connectionString, service);
+
                 IntegrationHealthDto health = service.GetHealth();
                 Check("health reports a reachable database", health.DatabaseReachable, string.Join("; ", health.Notes));
                 Check("health counts the indexed studies", health.StudyCount >= 2, "StudyCount=" + health.StudyCount);
@@ -556,6 +563,59 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
             Execute(connectionString,
                 "IF NOT EXISTS (SELECT 1 FROM dbo.RAD_PatientImagingRequisition WHERE ImagingRequisitionId = " + RequisitionId + ") " +
                 "INSERT INTO dbo.RAD_PatientImagingRequisition (ImagingRequisitionId, PatientId) VALUES (" + RequisitionId + ", 1)");
+
+            PrepareWorklistFixtures(connectionString);
+        }
+
+        /// <summary>
+        /// Brings the scratch database up to the column contract the worklist query reads.
+        /// </summary>
+        /// <remarks>
+        /// The scratch database was created for earlier slices and carries a reduced requisition table
+        /// and no <c>PAT_Patient</c>. The columns are added explicitly rather than copied wholesale so
+        /// the harness documents exactly what the query depends on; the real database already has them.
+        /// </remarks>
+        private static void PrepareWorklistFixtures(string connectionString)
+        {
+            string[] columns =
+            {
+                "ImagingDate datetime NULL",
+                "Urgency varchar(50) NULL",
+                "PrescriberName varchar(100) NULL",
+                "WardName varchar(50) NULL",
+                "PatientVisitId int NULL",
+                "ProcedureCode varchar(20) NULL",
+                "IsActive bit NOT NULL CONSTRAINT DF_SmokeRadIsActive DEFAULT (1)",
+                "IsScanned bit NULL",
+                "BillCancelledOn datetime NULL"
+            };
+
+            foreach (string column in columns)
+            {
+                string name = column.Split(' ')[0];
+                Execute(connectionString,
+                    "IF COL_LENGTH('dbo.RAD_PatientImagingRequisition', '" + name + "') IS NULL " +
+                    "ALTER TABLE dbo.RAD_PatientImagingRequisition ADD " + column);
+            }
+
+            Execute(connectionString,
+                "IF OBJECT_ID('dbo.PAT_Patient', 'U') IS NULL " +
+                "CREATE TABLE dbo.PAT_Patient (" +
+                " PatientId int NOT NULL PRIMARY KEY, PatientCode varchar(50) NULL," +
+                " FirstName varchar(100) NULL, MiddleName varchar(100) NULL, LastName varchar(100) NULL," +
+                " Gender varchar(20) NULL, DateOfBirth datetime NULL)");
+
+            Execute(connectionString,
+                "IF NOT EXISTS (SELECT 1 FROM dbo.PAT_Patient WHERE PatientId = 1) " +
+                "INSERT INTO dbo.PAT_Patient (PatientId, PatientCode, FirstName, LastName, Gender, DateOfBirth) " +
+                "VALUES (1, '2505000001', 'Test', 'Friday', 'Male', '1980-01-01')");
+
+            Execute(connectionString,
+                "UPDATE dbo.RAD_PatientImagingRequisition SET" +
+                " ImagingTypeName = 'CT-Sacan', ImagingItemName = 'CT SCAN', ProcedureCode = 'CT01'," +
+                " ImagingDate = '2026-12-21 09:30:00', Urgency = 'normal', PrescriberName = 'House, Gregory'," +
+                " WardName = 'OPD', PatientVisitId = 17, IsActive = 1, IsScanned = 0, BillCancelledOn = NULL" +
+                " WHERE ImagingRequisitionId = " + RequisitionId);
         }
 
         private static void Cleanup(string connectionString)
@@ -571,6 +631,121 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
                 "DELETE FROM dbo.RAD_PatientImagingReport WHERE ImagingRequisitionId = " + RequisitionId + ";" +
                 "DELETE FROM dbo.RAD_INT_Outbox WHERE IdempotencyKey LIKE '%SMOKE-ORU%';" +
                 "UPDATE dbo.CORE_CFG_Parameters SET ParameterValue = '0' WHERE ParameterGroupName = 'Radiology';");
+        }
+
+        /// <summary>
+        /// Phase 5: a scheduled order becomes a worklist item, and the filters that protect a modality
+        /// from a wrong answer are exercised against real SQL.
+        /// </summary>
+        private static void CheckWorklist(string connectionString, RadiologyIntegrationService service)
+        {
+            DateTime day = WorklistDay;
+
+            WorklistResultDto all = service.ListWorklist(new WorklistQueryDto
+            {
+                FromDate = day,
+                ToDate = day,
+                Take = 50
+            });
+
+            WorklistItemDto item = all.Items.Count == 1 ? all.Items[0] : null;
+
+            Check("a scheduled order appears on the worklist", item != null,
+                all.Items.Count + " item(s)");
+
+            Check("the worklist accession is derived from the requisition id",
+                item != null && item.AccessionNumber == "RAD-00000001",
+                item == null ? "(none)" : item.AccessionNumber);
+
+            Check("the worklist derives the DICOM modality from the imaging-type name",
+                item != null && item.Modality == "CT",
+                item == null ? "(none)" : item.Modality + " from " + item.ImagingTypeName);
+
+            Check("the worklist formats the patient name in DICOM order",
+                item != null && item.PatientName == "Friday^Test",
+                item == null ? "(none)" : item.PatientName);
+
+            Check("the worklist carries the scheduled start and procedure",
+                item != null && item.ScheduledStart == day.AddHours(9).AddMinutes(30)
+                    && item.RequestedProcedureDescription == "CT SCAN"
+                    && item.Priority == "ROUTINE",
+                item == null ? "(none)" : item.ScheduledStart.ToString("u") + " / " + item.RequestedProcedureDescription);
+
+            WorklistResultDto forCt = service.ListWorklist(new WorklistQueryDto { FromDate = day, ToDate = day, Modality = "CT" });
+            WorklistResultDto forMr = service.ListWorklist(new WorklistQueryDto { FromDate = day, ToDate = day, Modality = "MR" });
+
+            Check("a modality filter returns only its own exams",
+                forCt.Items.Count == 1 && forMr.Items.Count == 0,
+                "CT=" + forCt.Items.Count + ", MR=" + forMr.Items.Count);
+
+            Execute(connectionString, "UPDATE dbo.RAD_PatientImagingRequisition SET IsScanned = 1 WHERE ImagingRequisitionId = " + RequisitionId);
+            WorklistResultDto afterScan = service.ListWorklist(new WorklistQueryDto { FromDate = day, ToDate = day });
+            Execute(connectionString, "UPDATE dbo.RAD_PatientImagingRequisition SET IsScanned = 0 WHERE ImagingRequisitionId = " + RequisitionId);
+
+            Check("an exam already performed drops off the worklist", afterScan.Items.Count == 0,
+                afterScan.Items.Count + " item(s) while scanned");
+
+            Execute(connectionString, "UPDATE dbo.RAD_PatientImagingRequisition SET BillCancelledOn = GETDATE() WHERE ImagingRequisitionId = " + RequisitionId);
+            WorklistResultDto afterCancel = service.ListWorklist(new WorklistQueryDto { FromDate = day, ToDate = day });
+            Execute(connectionString, "UPDATE dbo.RAD_PatientImagingRequisition SET BillCancelledOn = NULL WHERE ImagingRequisitionId = " + RequisitionId);
+
+            Check("a cancelled order drops off the worklist", afterCancel.Items.Count == 0,
+                afterCancel.Items.Count + " item(s) while cancelled");
+
+            // Both the type name and the procedure code have to fail before an order is unmapped: the
+            // code is a documented fallback, so leaving it in place would prove nothing.
+            Execute(connectionString, "UPDATE dbo.RAD_PatientImagingRequisition SET ImagingTypeName = 'UNCLASSIFIED STUDY', ProcedureCode = NULL WHERE ImagingRequisitionId = " + RequisitionId);
+            WorklistResultDto unmapped = service.ListWorklist(new WorklistQueryDto { FromDate = day, ToDate = day });
+            Execute(connectionString, "UPDATE dbo.RAD_PatientImagingRequisition SET ImagingTypeName = 'CT-Sacan', ProcedureCode = 'CT01' WHERE ImagingRequisitionId = " + RequisitionId);
+
+            Check("an order with no derivable modality is excluded and counted",
+                unmapped.Items.Count == 0 && unmapped.UnmappedModalityCount == 1,
+                unmapped.Items.Count + " item(s), " + unmapped.UnmappedModalityCount + " unmapped");
+
+            WorklistResultDto probe = service.ListWorklist(new WorklistQueryDto
+            {
+                FromDate = day,
+                ToDate = day,
+                AccessionNumber = "RAD-00009999"
+            });
+
+            Check("a probe for an order that does not exist is an empty list, not an error",
+                probe.Items.Count == 0, probe.Items.Count + " item(s)");
+
+            bool wideWindowRefused;
+            try
+            {
+                service.ListWorklist(new WorklistQueryDto { FromDate = day.AddDays(-365), ToDate = day, });
+                wideWindowRefused = false;
+            }
+            catch (RadiologyIntegrationValidationException)
+            {
+                wideWindowRefused = true;
+            }
+
+            Check("a year-wide worklist window is refused", wideWindowRefused, "no bounded-window refusal");
+
+            Execute(connectionString,
+                "UPDATE dbo.CORE_CFG_Parameters SET ParameterValue = '0' WHERE ParameterGroupName = 'Radiology' AND ParameterName = 'Radiology.Integration.Worklist'");
+
+            bool worklistFlagRefused;
+            try
+            {
+                new RadiologyIntegrationService(connectionString, false)
+                    .ListWorklist(new WorklistQueryDto { FromDate = day, ToDate = day, Take = 10 });
+                worklistFlagRefused = false;
+            }
+            catch (RadiologyIntegrationDisabledException ex)
+            {
+                worklistFlagRefused = ex.FlagKey == RadiologyFlagKeys.Worklist;
+            }
+            finally
+            {
+                Execute(connectionString,
+                    "UPDATE dbo.CORE_CFG_Parameters SET ParameterValue = '1' WHERE ParameterGroupName = 'Radiology' AND ParameterName = 'Radiology.Integration.Worklist'");
+            }
+
+            Check("the worklist is refused when its flag is off", worklistFlagRefused, "flag-off did not refuse");
         }
 
         private static void Execute(string connectionString, string sql)
