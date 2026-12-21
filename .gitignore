@@ -52,3 +52,6 @@ appsettings.*.local.json
 # other lab toolchains; the rule stays so a stray copy dropped here can never enter history.
 /Emulators/
 
+
+# dotnet test --results-directory output (the gateway workflow writes here)
+TestResults/
