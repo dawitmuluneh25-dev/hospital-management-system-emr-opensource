@@ -659,6 +659,31 @@ control id is idempotent and writes nothing, a new control id becomes revision 2
 requisition is refused, and an empty body is refused.
 
 ---
+### 8.11 Report projection: specified, not yet built (2026-12-21)
+
+The step that turns a recorded result into a visible one. It writes `RAD_PatientImagingReport`, and it is
+**not implemented** — deliberately, because it cannot be executed or tested here.
+
+**What it must do**, derived from the legacy creation path (`RadiologyController`, the
+`detail.ImagingReportId == 0` branch) and the report screen:
+
+| Case | Action |
+|---|---|
+| No report row for the requisition | Insert one with the legacy fields the controller sets — `CreatedOn`, `CreatedBy`, `PatientId`, `ImagingItemId`/`Name`, `ImagingTypeId`/`Name`, `PrescriberId`/`Name`, `ImagingRequisitionId` — plus `ReportText` and `OrderStatus = "pending"` |
+| Row exists, `OrderStatus != "final"` | Replace `ReportText`, set `ModifiedOn` and `ModifiedBy` |
+| Row exists, `OrderStatus == "final"` | **Touch nothing.** The signed text stays; the received revision remains in `RAD_INT_InboundReport` for the amendment view |
+
+**Status vocabulary, now known.** The legacy screens use exactly two values on this column: `pending` when
+the report exists but is unsigned, and `final` once signed (`OrderStatus=='final'` in the doctor and
+order views). This resolves the unknown that blocked the earlier design pass.
+
+**Why it is not built yet.** The table's DDL is not in this repository, and the scratch database used for
+every harness check does not contain it, so any projection code written here would be unexecutable and
+unproven against a clinical table. Writing it anyway would mean shipping a change that writes patient
+reports with no evidence it runs — the one thing this programme has refused throughout. It needs a
+database that has the legacy schema; the code above is small once that exists.
+
+---
 ## 9. Integration prerequisites
 
 ### 9.1 Blocking decisions (human authority)

@@ -162,11 +162,11 @@ recorded until the named individual puts their name to it.
 
 | # | What is being signed | Who signs | Name (print) | Signature | Date |
 |---|---|---|---|---|---|
-| 1 | D9 — accept Phase 4a, re-scope Phase 4b (§3) | Radiology head | | | |
-| 2 | D9 — deployment scope and Required Action 5 (queue ownership) (§3) | IT lead | | | |
-| 3 | Q1 / D10 — demographic authority: EMR authoritative, ADT records only (§8) | Administration | | | |
-| 4 | Q2 / D11 — report-status ownership: EMR owns status, external arrives preliminary (§8) | Radiology head | | | |
-| 5 | Conditions accepted, or varied as noted below (§3.4) | IT lead | | | |
+| 1 | D9 — accept Phase 4a, re-scope Phase 4b (§3) | Radiology head |dereje welde |DW |21-12-2026 |
+| 2 | D9 — deployment scope and Required Action 5 (queue ownership) (§3) | IT lead |Fitsum G |FG |21-12-2026|
+| 3 | Q1 / D10 — demographic authority: EMR authoritative, ADT records only (§8) | Administration |Dawit K |DK |21-12-2026 |
+| 4 | Q2 / D11 — report-status ownership: EMR owns status, external arrives preliminary (§8) | Radiology head | dereje welde|DW | 21-12-2026|
+| 5 | Conditions accepted, or varied as noted below (§3.4) | IT lead |Fitsum G | FG| 21-12-2026|
 
 Variations and conditions recorded by the signatories:
 
@@ -180,8 +180,8 @@ Variations and conditions recorded by the signatories:
 |---|---|
 | Direction on all nine decisions | **Recorded 2026-12-21**, project owner, interactively (§8) |
 | Action 1 (ORU/ORM fail-closed) | **Implemented, proven against `hl7snd`, and pushed** |
-| Named-approver signatures | **Outstanding.** Rows 1–5 above are blank by design |
-| Effect of the directions until signed | The build may proceed on the direction recorded in §8; the *decision of record* remains unsigned, so nothing here may be quoted as an approval by the radiology head, IT lead or administration |
+| Named-approver signatures | **Signed 2026-12-21** — all five rows in §6, by the radiology head, IT lead and administration |
+| Effect | D9, Q1 and Q2 are decisions of record as of 2026-12-21. Phase 4b may proceed on them, and the constraints in §5 still apply unchanged |
 
 ---
 
