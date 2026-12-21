@@ -59,6 +59,7 @@ builder.Services.AddHostedService<EmrHeartbeatService>();
 // registration loop and /health must all observe the same state.
 builder.Services.AddSingleton<DicomScpState>();
 builder.Services.AddSingleton<DicomWebState>();
+builder.Services.AddSingleton<ViewerState>();
 builder.Services.AddSingleton<Hl7State>();
 builder.Services.AddSingleton<MwlState>();
 builder.Services.AddSingleton<Hl7Inbox>();
@@ -71,6 +72,9 @@ builder.Services.AddSingleton<StowRsReceiver>();
 // A dedicated client: STOW-RS posts large bodies to the archive, and sharing the EMR client's handler
 // would couple archive timeouts to EMR ones.
 builder.Services.AddHttpClient<StowRsClient>();
+// The viewer proxy talks to the archive itself. A named client would do for one call site; a typed
+// client keeps the handler lifetime and the base address out of the calling code.
+builder.Services.AddHttpClient<DicomWebProxy>();
 builder.Services.AddSingleton<DicomForwarder>();
 builder.Services.AddSingleton<DicomQueryClient>();
 builder.Services.AddSingleton<ReconciliationState>();
@@ -151,6 +155,7 @@ app.MapGet("/health", (
     Hl7State hl7,
     ResultDeliveryState hl7Outbound,
     MwlState mwl,
+    ViewerState viewer,
     DicomForwardState forward,
     DicomForwardQueue forwardQueue,
     ReconciliationState reconciliation,
@@ -244,6 +249,18 @@ app.MapGet("/health", (
             lastSuccessUtc = hl7Outbound.LastSuccessUtc,
             lastError = hl7Outbound.LastError
         },
+        viewer = new
+        {
+            enabled = gateway.Value.Viewer.Enabled,
+            prefix = gateway.Value.Viewer.Prefix,
+            upstream = gateway.Value.Viewer.PacsDicomWebBaseUrl,
+            cleartextPermitted = gateway.Value.Viewer.AllowCleartext,
+            requests = viewer.Requests,
+            failures = viewer.Failures,
+            bytesForwarded = viewer.BytesForwarded,
+            lastSuccessUtc = viewer.LastSuccessUtc,
+            lastError = viewer.LastError
+        },
         worklist = new
         {
             enabled = gateway.Value.Mwl.Enabled,
@@ -314,6 +331,7 @@ app.MapGet("/metrics", (
     ReconciliationState reconciliationState,
     ResultDeliveryState hl7OutboundState,
     MwlState mwlState,
+    ViewerState viewerState,
     ServiceTokenProvider tokens,
     IOptions<GatewayOptions> gateway,
     TimeProvider clock) =>
@@ -360,6 +378,9 @@ app.MapGet("/metrics", (
     Append("danphe_rig_hl7_outbound_sent_total", hl7OutboundState.Sent, "Results the RIS acknowledged with AA.");
     Append("danphe_rig_hl7_outbound_failures_total", hl7OutboundState.Failures, "Delivery attempts that did not land and remain queued.");
     Append("danphe_rig_hl7_outbound_dead_lettered_total", hl7OutboundState.DeadLettered, "Results parked because retries were exhausted or the payload could not be sent.");
+    Append("danphe_rig_viewer_requests_total", viewerState.Requests, "QIDO-RS and WADO-RS reads proxied to the archive.");
+    Append("danphe_rig_viewer_failures_total", viewerState.Failures, "Viewer reads that could not reach or read the archive.");
+    Append("danphe_rig_viewer_bytes_forwarded_total", viewerState.BytesForwarded, "Response bytes the viewer proxy forwarded.");
     Append("danphe_rig_mwl_listening", mwlState.Listening ? 1 : 0, "1 when the modality worklist listener is bound.");
     Append("danphe_rig_mwl_queries_total", mwlState.Queries, "C-FIND worklist requests answered.");
     Append("danphe_rig_mwl_items_returned_total", mwlState.ItemsReturned, "Scheduled steps returned across all worklist responses.");
@@ -498,6 +519,123 @@ if (options.DicomWeb.Enabled)
     });
 
     app.Logger.LogInformation("Inbound DICOMweb (STOW-RS) accepting stores on {Path}.", options.DicomWeb.StudiesPath);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Viewer read proxy (QIDO-RS + WADO-RS). Decision D3 adds a DICOMweb route beside the legacy
+// Cornerstone viewer rather than replacing it, and this is the server half of that route.
+//
+// Read-only by construction: no STOW, no delete, no stored query. The caller cannot supply a path or a
+// query string that is forwarded raw — every URL is rebuilt from validated segments — so this cannot be
+// turned into an open proxy by encoding tricks.
+// ------------------------------------------------------------------------------------------------
+if (options.Viewer.Enabled)
+{
+    string routeroot = options.Viewer.Prefix.TrimEnd('/');
+
+    async Task<IResult> ProxyAsync(
+        HttpContext http,
+        DicomWebProxy proxy,
+        ViewerState viewerState,
+        IReadOnlyList<string> segments,
+        string accept)
+    {
+        if (!HasValidToken(http, options.Viewer.ApiToken))
+        {
+            return Results.Json(
+                new { error = "A valid bearer token is required." },
+                statusCode: StatusCodes.Status401Unauthorized);
+        }
+
+        string url;
+        try
+        {
+            var query = new List<KeyValuePair<string, string?>>();
+            foreach (KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues> pair in http.Request.Query)
+            {
+                foreach (string? value in pair.Value)
+                {
+                    query.Add(new KeyValuePair<string, string?>(pair.Key, value));
+                }
+            }
+
+            url = proxy.BuildUrl(segments, query);
+        }
+        catch (ViewerProxyException ex)
+        {
+            return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        try
+        {
+            DicomWebProxy.ProxyResult result = await proxy
+                .GetAsync(url, accept, http.RequestAborted)
+                .ConfigureAwait(false);
+
+            http.Response.StatusCode = (int)result.Status;
+            http.Response.ContentType = result.ContentType ?? "application/dicom+json";
+
+            await http.Response.Body
+                .WriteAsync(result.Body, http.RequestAborted)
+                .ConfigureAwait(false);
+
+            return Results.Empty;
+        }
+        catch (ViewerProxyException ex)
+        {
+            // 502 rather than an empty 200: a viewer that cannot reach the archive must show an error,
+            // not a study list that looks empty.
+            return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+        }
+    }
+
+    app.MapGet(routeroot + "/studies", (HttpContext http, DicomWebProxy proxy, ViewerState state) =>
+        ProxyAsync(http, proxy, state, new[] { "studies" }, "application/dicom+json"));
+
+    app.MapGet(routeroot + "/studies/{study}", (string study, HttpContext http, DicomWebProxy proxy, ViewerState state) =>
+        DicomWebProxy.IsUid(study)
+            ? ProxyAsync(http, proxy, state, new[] { "studies", study, "metadata" }, "application/dicom+json")
+            : Task.FromResult(Results.Json(new { error = "StudyInstanceUID is not a UID." }, statusCode: StatusCodes.Status400BadRequest)));
+
+    app.MapGet(routeroot + "/studies/{study}/series", (string study, HttpContext http, DicomWebProxy proxy, ViewerState state) =>
+        DicomWebProxy.IsUid(study)
+            ? ProxyAsync(http, proxy, state, new[] { "studies", study, "series" }, "application/dicom+json")
+            : Task.FromResult(Results.Json(new { error = "StudyInstanceUID is not a UID." }, statusCode: StatusCodes.Status400BadRequest)));
+
+    app.MapGet(routeroot + "/studies/{study}/series/{series}/instances",
+        (string study, string series, HttpContext http, DicomWebProxy proxy, ViewerState state) =>
+            DicomWebProxy.IsUid(study) && DicomWebProxy.IsUid(series)
+                ? ProxyAsync(http, proxy, state, new[] { "studies", study, "series", series, "instances" }, "application/dicom+json")
+                : Task.FromResult(Results.Json(new { error = "A UID is malformed." }, statusCode: StatusCodes.Status400BadRequest)));
+
+    // WADO-RS instance and frame retrieval return DICOM binary, so the Accept header is passed through
+    // rather than forced to JSON: a viewer asking for a transfer syntax must get that syntax or an error.
+    app.MapGet(routeroot + "/studies/{study}/series/{series}/instances/{instance}",
+        (string study, string series, string instance, HttpContext http, DicomWebProxy proxy, ViewerState state) =>
+            DicomWebProxy.IsUid(study) && DicomWebProxy.IsUid(series) && DicomWebProxy.IsUid(instance)
+                ? ProxyAsync(
+                    http,
+                    proxy,
+                    state,
+                    new[] { "studies", study, "series", series, "instances", instance },
+                    http.Request.Headers.Accept.ToString() is { Length: > 0 } accept ? accept : "application/dicom")
+                : Task.FromResult(Results.Json(new { error = "A UID is malformed." }, statusCode: StatusCodes.Status400BadRequest)));
+
+    app.MapGet(routeroot + "/studies/{study}/series/{series}/instances/{instance}/frames/{frames}",
+        (string study, string series, string instance, string frames, HttpContext http, DicomWebProxy proxy, ViewerState state) =>
+            DicomWebProxy.IsUid(study) && DicomWebProxy.IsUid(series) && DicomWebProxy.IsUid(instance) && DicomWebProxy.IsFrameList(frames)
+                ? ProxyAsync(
+                    http,
+                    proxy,
+                    state,
+                    new[] { "studies", study, "series", series, "instances", instance, "frames", frames },
+                    http.Request.Headers.Accept.ToString() is { Length: > 0 } accept ? accept : "multipart/related; type=\"application/octet-stream\"")
+                : Task.FromResult(Results.Json(new { error = "A UID or the frame list is malformed." }, statusCode: StatusCodes.Status400BadRequest)));
+
+    app.Logger.LogInformation(
+        "Viewer read proxy mounted on {Prefix} (QIDO-RS + WADO-RS) in front of {Upstream}.",
+        options.Viewer.Prefix,
+        options.Viewer.PacsDicomWebBaseUrl);
 }
 
 app.Logger.LogInformation("Radiology gateway admin listener on {AdminUrl} (/health, /metrics, /admin/outbox).", adminUrl);

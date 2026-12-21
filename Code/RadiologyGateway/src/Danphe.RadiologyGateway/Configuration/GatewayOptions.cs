@@ -48,6 +48,9 @@ public sealed class GatewayOptions
     /// <summary>Modality worklist C-FIND SCP. Disabled by default.</summary>
     public MwlOptions Mwl { get; set; } = new();
 
+    /// <summary>Read-only DICOMweb proxy for the new study route (Phase 3). Disabled by default.</summary>
+    public ViewerOptions Viewer { get; set; } = new();
+
     /// <summary>
     /// Returns human-readable configuration problems. An empty list means the gateway can start
     /// and authenticate; anything else is reported on <c>/health</c> and logged at startup.
@@ -144,6 +147,10 @@ public sealed class GatewayOptions
         // The worklist listener needs the C-STORE port only to avoid a bind conflict: two fo-dicom
         // servers on one port is a startup failure that reads like a network fault.
         problems.AddRange(Mwl.Validate(Dicom.Port, Dicom.Enabled));
+
+        // The viewer proxy is a read path to patient images: a token is mandatory and a cleartext
+        // archive off the loopback is a startup problem, not a runtime surprise.
+        problems.AddRange(Viewer.Validate());
 
         if (Reconciliation.Enabled && !Pacs.Enabled)
         {

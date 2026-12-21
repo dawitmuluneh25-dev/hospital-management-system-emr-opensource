@@ -55,3 +55,6 @@ appsettings.*.local.json
 
 # dotnet test --results-directory output (the gateway workflow writes here)
 TestResults/
+
+# local demo captures (screenshots of a running instance)
+artifacts/
