@@ -194,6 +194,11 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
                     !first.Duplicate && first.RevisionNumber == 1 && first.ImagingRequisitionId == RequisitionId,
                     first.Message);
 
+                Check("the first result appears in the legacy report row as pending",
+                    LegacyReportText(connectionString, RequisitionId) == "Initial read."
+                        && LegacyOrderStatus(connectionString, RequisitionId) == "pending",
+                    "legacy row created by the projection");
+
                 ReportIntakeResultDto retried = service.RecordReport(ReportFor("RAD-00000001", "SMOKE-ORU-1", "Initial read."), gateway);
                 Check("a retried result is idempotent on its control id",
                     retried.Duplicate && retried.InboundReportId == first.InboundReportId,
@@ -203,6 +208,19 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
                 Check("a corrected result becomes the next revision",
                     !corrected.Duplicate && corrected.RevisionNumber == 2,
                     corrected.Message);
+
+
+                Check("a correction updates the unsigned legacy row",
+                    LegacyReportText(connectionString, RequisitionId) == "Corrected: small effusion.",
+                    "unsigned row replaced");
+
+                SetLegacyReportFinal(connectionString, RequisitionId);
+
+                ReportIntakeResultDto afterSign = service.RecordReport(ReportFor("RAD-00000001", "SMOKE-ORU-5", "Third opinion."), gateway);
+                Check("a signed report is never overwritten by an external result",
+                    LegacyReportText(connectionString, RequisitionId) == "Corrected: small effusion."
+                        && afterSign.Message.IndexOf("left untouched", StringComparison.OrdinalIgnoreCase) >= 0,
+                    afterSign.Message);
 
                 bool refusedUnknownOrder;
                 try
@@ -382,6 +400,41 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
         }
 
         /// <summary>Reads back the stored failure text, to prove the reason reached the row.</summary>
+        /// <summary>Reads the legacy report text the radiology screens would show.</summary>
+        private static string LegacyReportText(string connectionString, int requisitionId)
+            => LegacyScalar(connectionString, "SELECT ReportText FROM dbo.RAD_PatientImagingReport WHERE ImagingRequisitionId = " + requisitionId);
+
+        /// <summary>Reads the legacy report status.</summary>
+        private static string LegacyOrderStatus(string connectionString, int requisitionId)
+            => LegacyScalar(connectionString, "SELECT OrderStatus FROM dbo.RAD_PatientImagingReport WHERE ImagingRequisitionId = " + requisitionId);
+
+        /// <summary>Marks the legacy report signed, as a radiologist's sign-off would.</summary>
+        private static void SetLegacyReportFinal(string connectionString, int requisitionId)
+        {
+            using (SqlConnection connection = new SqlConnection(connectionString))
+            {
+                connection.Open();
+                using (SqlCommand command = new SqlCommand(
+                    "UPDATE dbo.RAD_PatientImagingReport SET OrderStatus = 'final' WHERE ImagingRequisitionId = " + requisitionId,
+                    connection))
+                {
+                    command.ExecuteNonQuery();
+                }
+            }
+        }
+
+        private static string LegacyScalar(string connectionString, string sql)
+        {
+            using (SqlConnection connection = new SqlConnection(connectionString))
+            {
+                connection.Open();
+                using (SqlCommand command = new SqlCommand(sql, connection))
+                {
+                    object value = command.ExecuteScalar();
+                    return value == null || value == DBNull.Value ? null : Convert.ToString(value);
+                }
+            }
+        }
         private static string RetryErrorOf(string connectionString, long outboxId)
         {
             using (SqlConnection connection = new SqlConnection(connectionString))
@@ -493,6 +546,7 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
                 "DELETE FROM dbo.RAD_INT_Study WHERE StudyInstanceUID LIKE '9.9.9.%';" +
                 "DELETE FROM dbo.RAD_INT_MessageLog WHERE ControlId LIKE 'SMOKE-ADT-%';" +
                 "DELETE FROM dbo.RAD_INT_InboundReport WHERE SourceControlId LIKE 'SMOKE-ORU-%';" +
+                "DELETE FROM dbo.RAD_PatientImagingReport WHERE ImagingRequisitionId = " + RequisitionId + ";" +
                 "DELETE FROM dbo.RAD_INT_Outbox WHERE IdempotencyKey LIKE '%SMOKE-ORU%';" +
                 "UPDATE dbo.CORE_CFG_Parameters SET ParameterValue = '0' WHERE ParameterGroupName = 'Radiology';");
         }

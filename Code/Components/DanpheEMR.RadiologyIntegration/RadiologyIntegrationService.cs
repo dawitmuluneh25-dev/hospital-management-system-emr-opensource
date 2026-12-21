@@ -929,6 +929,11 @@ namespace DanpheEMR.RadiologyIntegration
 
                         db.InboundReports.Add(row);
                         db.SaveChanges();
+
+                        // Projected in the same transaction as the revision, so the two cannot disagree:
+                        // a stored revision always has its legacy row, and a legacy row always has one.
+                        string projection = ProjectToLegacyReport(db, requisitionId, text, actor.Id);
+
                         tx.Commit();
 
                         return new ReportIntakeResultDto
@@ -939,7 +944,7 @@ namespace DanpheEMR.RadiologyIntegration
                             Duplicate = false,
                             Status = row.ReportStatus,
                             Message = "Revision " + row.RevisionNumber + " recorded against requisition "
-                                + requisitionId + "; the legacy report row was not modified."
+                                + requisitionId + "; " + projection + "."
                         };
                     }
                     catch
@@ -1459,6 +1464,70 @@ namespace DanpheEMR.RadiologyIntegration
             throw new RadiologyIntegrationValidationException(
                 "Accession '" + value + "' does not name an existing requisition (expected "
                 + RadiologyConstants.AccessionPrefix + "{id}). A result filed against a guessed order is worse than one refused.");
+        }
+
+        /// <summary>
+        /// Writes the result into the legacy report row the radiology screens read, and says what it did.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Three cases, and the third is the one that matters: an existing row already marked <c>final</c>
+        /// is never overwritten. A signed report is a clinical record, so an incoming correction is kept
+        /// as a revision in <c>RAD_INT_InboundReport</c> and left for a human to apply.
+        /// </para>
+        /// <para>
+        /// The row is always created as <c>pending</c> even when the sender asserted <c>F</c>: Q2 makes the
+        /// EMR the owner of report status, so an external system may propose a conclusion but not sign it.
+        /// What the sender claimed is kept verbatim on the revision row.
+        /// </para>
+        /// <para>
+        /// Raw SQL rather than the legacy entity because this project must not depend on the legacy model;
+        /// the column contract is the one the legacy controller itself writes.
+        /// </para>
+        /// </remarks>
+        private static string ProjectToLegacyReport(
+            RadiologyIntegrationDbContext db,
+            int requisitionId,
+            string text,
+            int actorId)
+        {
+            DateTime now = DateTime.UtcNow;
+
+            int existing = db.Database.SqlQuery<int>(
+                "SELECT COUNT(1) AS Value FROM dbo.RAD_PatientImagingReport WHERE ImagingRequisitionId = @p0",
+                requisitionId).Single();
+
+            if (existing == 0)
+            {
+                int inserted = db.Database.ExecuteSqlCommand(
+                    "INSERT INTO dbo.RAD_PatientImagingReport " +
+                    "(ImagingRequisitionId, PatientId, ImagingItemId, ImagingItemName, ImagingTypeId, " +
+                    " ImagingTypeName, PrescriberId, PrescriberName, ReportText, CreatedOn, OrderStatus, PrintCount) " +
+                    "SELECT r.ImagingRequisitionId, r.PatientId, r.ImagingItemId, ISNULL(r.ImagingItemName, ''), " +
+                    "       r.ImagingTypeId, r.ImagingTypeName, r.PrescriberId, r.PrescriberName, " +
+                    "       @p1, @p2, 'pending', 0 " +
+                    "  FROM dbo.RAD_PatientImagingRequisition r WHERE r.ImagingRequisitionId = @p0",
+                    requisitionId,
+                    text,
+                    now);
+
+                return inserted > 0
+                    ? "legacy report row created as pending"
+                    : "no requisition row to project onto, so only the revision was stored";
+            }
+
+            int updated = db.Database.ExecuteSqlCommand(
+                "UPDATE dbo.RAD_PatientImagingReport " +
+                "   SET ReportText = @p1, ModifiedOn = @p2, ModifiedBy = @p3 " +
+                " WHERE ImagingRequisitionId = @p0 AND ISNULL(OrderStatus, '') <> 'final'",
+                requisitionId,
+                text,
+                now,
+                actorId);
+
+            return updated > 0
+                ? "legacy report text updated"
+                : "legacy report is final, so it was left untouched and the revision is kept for amendment";
         }
 
         private static DateTime? NormaliseToUtc(DateTime? value)

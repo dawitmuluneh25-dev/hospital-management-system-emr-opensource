@@ -148,7 +148,9 @@ These are **not** part of the recommendation. Each is independent; none is requi
 - Production go-live of either MLLP direction.
 - MLLP off the loopback, in cleartext or over TLS, until Required Action 4 is done.
 - Any write to `PAT_Patient`.
-- Creation or modification of any report row.
+- Creation or modification of any report row **otherwise than as authorised by Q2**, which since the
+  2026-12-21 signature permits an external result to land as a `pending` row and forbids overwriting a
+  `final` one.
 - Connecting a RIS that sends `ORU` while Required Action 1 is outstanding.
 
 ---

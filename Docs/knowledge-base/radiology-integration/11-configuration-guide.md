@@ -419,10 +419,19 @@ Verified 2026-12-21 with `hl7snd` against this endpoint through a stand-in: an `
 `{"AccessionNumber":"ACC-9","ReportStatus":"P","ReportText":"No acute abnormality","SignedOn":"2026-12-21T12:00:00Z","SourceControlId":"PROBE-ORU-1",...}`
 — status defaulted to `P` because the message asserted none, and `SignedOn` fell back to MSH-7.
 
-**What this endpoint deliberately does not do.** It does not write RAD_PatientImagingReport. Recording
-and displaying are separate changes: the projection needs the status vocabulary the legacy report screen
-actually uses, which is not derivable from the repository. Until that change lands, an external result is
-stored and auditable but does not appear in the legacy report view.
+**The projection.** The result is written into RAD_PatientImagingReport in the same transaction as the
+revision, so the two cannot disagree. Three rules, taken from the legacy creation path in
+`RadiologyController`:
+
+| Case | Action |
+|---|---|
+| No row for the requisition | Insert, copying the requisition's item, type and prescriber fields, with `OrderStatus = 'pending'` |
+| Row exists and is not `final` | Replace `ReportText`, set `ModifiedOn` / `ModifiedBy` |
+| Row exists and is `final` | **Nothing.** A signed report is a clinical record; the revision is kept for amendment |
+
+The row is always created `pending` even when the sender asserted `F`, because Q2 makes the EMR the owner
+of report status: an external system may propose a conclusion but not sign it. What it claimed is kept
+verbatim on the revision row.
 
 Apply RAD_INT_006_inbound_report.sql (table and indexes) and RAD_INT_007_seed_report_intake_flag.sql
 (the flag, seeded off).

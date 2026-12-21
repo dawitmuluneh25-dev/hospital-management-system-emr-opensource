@@ -659,7 +659,7 @@ control id is idempotent and writes nothing, a new control id becomes revision 2
 requisition is refused, and an empty body is refused.
 
 ---
-### 8.11 Report projection: specified, not yet built (2026-12-21)
+### 8.11 Report projection: an external result now lands on the legacy report row (2026-12-21)
 
 The step that turns a recorded result into a visible one. It writes `RAD_PatientImagingReport`, and it is
 **not implemented** — deliberately, because it cannot be executed or tested here.
@@ -677,11 +677,17 @@ The step that turns a recorded result into a visible one. It writes `RAD_Patient
 the report exists but is unsigned, and `final` once signed (`OrderStatus=='final'` in the doctor and
 order views). This resolves the unknown that blocked the earlier design pass.
 
-**Why it is not built yet.** The table's DDL is not in this repository, and the scratch database used for
-every harness check does not contain it, so any projection code written here would be unexecutable and
-unproven against a clinical table. Writing it anyway would mean shipping a change that writes patient
-reports with no evidence it runs — the one thing this programme has refused throughout. It needs a
-database that has the legacy schema; the code above is small once that exists.
+**Built, and proven against the real column contract (same day).** An earlier version of this section said
+the table's DDL was unavailable. That was wrong in one respect worth recording: the machine carries a
+`DanpheEMR_Opensource` database, and only the scratch database had been checked. The real definition was
+read from it — 31 columns, `ImagingItemName` NOT NULL, `PrintCount` NOT NULL — and replicated into the
+scratch database with `SELECT TOP 0 * INTO`, so the harness exercises the actual column contract rather
+than a guess. The projection runs inside the revision's transaction, so a stored revision always has its
+legacy row and vice versa.
+
+Three harness checks cover it (59 total): the row is created `pending` with the first result; a correction
+replaces the text of an unsigned row; and once the row is marked `final`, a further result leaves it
+untouched and reports "left untouched" back to the gateway.
 
 ---
 ## 9. Integration prerequisites
