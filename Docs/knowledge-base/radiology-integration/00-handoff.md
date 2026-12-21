@@ -1052,3 +1052,48 @@ window, C-ECHO). EMR harness 78/78 against real SQL (13 new).
 
 **Still open in Phase 5:** ORM^O01 in either direction, the order/report ownership switch, and the
 optional re-push of legacy `DCM_DicomFiles` blobs into the PACS with the `StorageBackend` flip.
+
+---
+
+### 8.14 The CI gate: what it actually runs (2026-12-21)
+
+The gate is `.github/workflows/radiology-gateway.yml`, on GitHub Actions, `ubuntu-latest`, triggered on
+`push` to `master` and on `pull_request` for the gateway, contracts, integration, `Database/Incremental`
+and the live STOW-RS check. It restores, builds Release and tests Release, then uploads the TRX.
+
+**One correction to the record.** While reviewing this I reported that CI had not run since 2026-12-20
+because a run listing came back with `total_count: 2`. That was wrong — the same endpoint returns 16
+runs, one per filtered-path commit, and every one of `88a290b9`, `56a39e62`, `ddd64321` and `aafe6697`
+**passed**. The lesson is about the tool, not the pipeline: a truncated response body looked like a
+complete one, and I built a conclusion on it instead of re-reading with a second call.
+
+**A failure I caused, and what it taught.** `a88ff223` failed with `total_count: 0` jobs — a workflow
+rejected before any job was created. The cause was my own edit: a blind `string.Replace` turned
+
+```yaml
+- 'Code/RadiologyGateway/**'
+```
+into
+```yaml
+- ''Code/RadiologyGateway/**''
+```
+
+which YAML reads as a literal whose value contains quote characters. GitHub rejected the workflow, so the
+run exists but nothing ran — the failure is visible as a *run* with no *jobs*, which reads like an
+infrastructure problem rather than a typo. `6ec9ab40` restored the quoting and the gate went green:
+
+| Run | Commit | Result |
+|---|---|---|
+| 50726266133 | `6ec9ab40` | success — Set up job, Checkout, .NET 8, Restore, Build (Release), Test (Release), Publish test results, all 7 steps |
+| 50725865690 | `a88ff223` | failure, **0 jobs** — workflow rejected by the quoting damage above |
+| 50722542501 | `aafe6697` | success — the worklist slice |
+| 50714541344 | `ddd64321` | success — MLLP over TLS and the admin routes |
+
+The workflow's own header comment now states the verified count (189 in Release, replayed locally with
+the same commands before pushing), because a comment that understates the suite is a small lie that
+survives for months.
+
+**What the gate still does not cover**, unchanged and deliberate: the net461 EMR solution, the smoke and
+legacy-contract harnesses, and anything needing a real archive or database. A Windows self-hosted runner
+with the 4.6.1 targeting pack is the dependency, and it stays a comment in the workflow until that
+runner exists — an unreachable job is worse than an honest comment.
