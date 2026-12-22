@@ -1329,3 +1329,68 @@ single rendered frame per instance — scrolling, windowing, measurement and a c
 component (Cornerstone), not this page; the plan's D3 keeps Cornerstone for legacy studies and does not ask
 this page to replace it. `<img>` also cannot send an `Authorization` header, which is why the fetch is
 `fetch`-to-blob rather than a plain `src`.
+
+### 8.19 A security claim the system did not have, and a secret kept out by luck (2026-12-23)
+
+Two debts were closed. Neither adds a feature; both remove a way for this work to be wrong without anyone
+noticing.
+
+**1. The signing key was ignored by luck, not by rule.** `Code/Websites/DanpheEMR/appsettings.Development.json`
+carries `IntegrationTokenConfig:SigningKey` — the key the EMR signs viewer tokens with and the gateway verifies
+them against — plus the gateway address and the legacy viewer template. Nothing prevented it from being
+committed; it was simply untracked because no one had run `git add -A`. `.gitignore` now names that file and
+`outputs/` (lab captures: evidence, not source), with the reason written beside each rule. Checked before
+writing the rule: `git log --all -- <path>` is empty, so the key was never in history and no rewrite is needed.
+
+**2. Viewer tokens claimed single use and had none.** `RedeemViewerToken` implemented single use correctly — a
+conditional `UPDATE RAD_INT_ViewerToken SET ConsumedOn = @p0 WHERE Jti = @p1 AND ConsumedOn IS NULL AND
+ExpiresOn >= @p0`, so two concurrent requests could not both win — and **nothing called it**. The only two
+references were the interface declaration and the implementation. The gateway verified signature, expiry and
+study scope, then accepted the same token as often as it was presented, while four documents described the
+credential as single-use.
+
+The gap was closed by deleting the claim and the path, not by wiring the call, because wiring it would have
+broken the page it exists to protect. One viewer page load makes **four** reads with the same token — study
+metadata, series, instances, and one rendered frame — plus one more per image clicked. A token consumed on
+first presentation refuses the second read and leaves the page half-drawn. Caching "already redeemed" state in
+the gateway would be a second database that two gateway instances would disagree about, and the EMR call would
+add a failure mode (viewer dies when the EMR is down) for no security gain over a five-minute window. Single
+use is not a property this credential model can carry; it needs one read per token, or a server-side exchange
+that mints a page session. That is a design change, not a caller.
+
+What changed:
+
+- `RedeemViewerToken` deleted from the interface and the service; `ViewerTokenRedemptionDto` deleted; the
+  `Rejected` helper went with them.
+- `RAD_INT_ViewerToken.ConsumedOn` kept and documented as reserved and always null — dropping a nullable column
+  needs a migration that buys nothing, and the DDL comment now says so where a reader will meet it.
+- Every claim corrected rather than left standing: the `InterfaceEntities` remarks, `ViewerAccessTokenCodec`,
+  `RAD_INT_001_tables.sql`, `09-security-and-audit.md` (prose and the threat table), `11-configuration-guide.md`
+  §3.5, both copies of the implementation plan (annotated as a correction, not silently rewritten), and the
+  skill reference under `.agents/`.
+- A new test, `ViewerToken_IsReusableWithinItsLifetime`, pins the real behaviour and carries the reason, so a
+  future attempt to make the token single-use fails a test that explains why that cannot work.
+
+The property, stated honestly: a viewer token is a bearer credential for exactly one study — every other study
+and every search refused — valid until it expires, 5 minutes by default and 60 at most. Anyone who obtains a
+live token can read that study until then. That is the residual risk; the documents now say it instead of
+implying it away. Revocation is also not implemented, and `09-security-and-audit.md` now says that too: the
+table is an attribution record, not a denylist.
+
+**Evidence.**
+
+| Gate | Result |
+|---|---|
+| Gateway suite | **230 passed, 0 failed** — 229 before, plus `ViewerToken_IsReusableWithinItsLifetime` |
+| Deletion | 56 lines removed from `RadiologyIntegrationService.cs`, no remaining reference to `RedeemViewerToken`, `ViewerTokenRedemptionDto` or `ConsumedOn` outside the reserved-column documentation |
+| Key exposure | `git log --all -- Code/Websites/DanpheEMR/appsettings.Development.json` empty; no tracked file contains the key string |
+| Ignore rule | `git check-ignore -v` matches both paths (`.gitignore:66`, `.gitignore:70`) |
+| EMR build | **0 Errors**, 12,183 warnings (all pre-existing `CS1587`), 9m44s |
+| Ignore commit | `36064cab` on `origin/master`, `git rev-list --count origin/master..HEAD` = 0 |
+
+**What this does not fix.** The token still travels in the page's HTML, so it is exposed to anything that can
+read that page — XSS, a shared browser profile, or a proxy that logs response bodies. A five-minute window
+bounds the damage but does not prevent it. The real control for that is the authenticated page that mints the
+token, and the honest next step there is a per-page exchange rather than a longer-lived credential. CI still
+compiles only the gateway, contracts and integration projects, which is why a change like this one is proven
+here by hand and nowhere else — see §8.14.

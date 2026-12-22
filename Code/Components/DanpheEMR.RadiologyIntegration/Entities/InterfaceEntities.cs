@@ -186,8 +186,22 @@ namespace DanpheEMR.RadiologyIntegration.Entities
     /// Short-lived, study-scoped viewer access (<c>RAD_INT_ViewerToken</c>).
     /// </summary>
     /// <remarks>
-    /// Issued by the EMR, validated by the gateway for signature, expiry, single use and study
-    /// scope. The row is the revocation and attribution record, which is why issuance is audited.
+    /// Issued by the EMR, validated by the gateway for signature, expiry and study scope. The row is
+    /// the attribution record, which is why issuance is audited.
+    /// <para>
+    /// <b>Not single use, and not revocable.</b> Both were once intended: a redemption call was to
+    /// consume the token on first presentation, and this row was to be consulted to honour a
+    /// revocation. Neither reached the running system — the redemption call had no caller and the
+    /// gateway never reads this table — and the redemption path has been deleted rather than left in
+    /// place looking like a guarantee. A viewer token is a bearer credential for one study, valid
+    /// until <see cref="ExpiresOn"/>, and it can be presented as often as the viewer needs inside that
+    /// window. Revoking one today means shortening its lifetime before issue, not deleting the row.
+    /// </para>
+    /// <para>
+    /// The reason single use was abandoned rather than implemented: one page load of the viewer costs
+    /// four reads with the same token (metadata, series, instances, one rendered frame) plus one per
+    /// image clicked, so a token that died on first use would break the page it exists to serve.
+    /// </para>
     /// </remarks>
     [Table("RAD_INT_ViewerToken")]
     public class RadiologyIntegrationViewerToken
@@ -196,7 +210,7 @@ namespace DanpheEMR.RadiologyIntegration.Entities
         [Key]
         public long TokenId { get; set; }
 
-        /// <summary>JWT id (<c>jti</c>) — the single-use lookup key.</summary>
+        /// <summary>JWT id (<c>jti</c>) — the lookup key for tracing an issued token back to its row.</summary>
         public Guid Jti { get; set; }
 
         /// <summary>User the token was issued to.</summary>
@@ -215,7 +229,11 @@ namespace DanpheEMR.RadiologyIntegration.Entities
         [Column(TypeName = "datetime2")]
         public DateTime ExpiresOn { get; set; }
 
-        /// <summary>UTC first-use time; set once, never cleared.</summary>
+        /// <summary>
+        /// Reserved and always null. The column survives from the abandoned single-use design; nothing
+        /// writes it, because nothing consumes a token. Kept so an existing database does not need a
+        /// migration to drop a nullable column that costs nothing.
+        /// </summary>
         [Column(TypeName = "datetime2")]
         public DateTime? ConsumedOn { get; set; }
 

@@ -43,6 +43,28 @@ public sealed class ViewerTokenGateTests
     }
 
     [Fact]
+    public void ViewerToken_IsReusableWithinItsLifetime()
+    {
+        GatewayOptions options = Options();
+        string token = Mint(Study, DateTime.UtcNow, 5);
+
+        // This is a limit of the design, pinned so nobody "fixes" it into single use by accident. One
+        // page load of the viewer costs four reads with the same token - study metadata, series,
+        // instances and one rendered frame - plus one per image clicked. A token that died on first
+        // presentation would refuse the second read and leave the page half-drawn. If single use is ever
+        // wanted, the credential model has to change first: one read per token, or a server-side
+        // exchange that mints a per-page session.
+        Assert.True(ViewerTokenGate.TryAuthorise(token, options, Study, out ViewerTokenGate.Grant first, out _));
+        Assert.True(ViewerTokenGate.TryAuthorise(token, options, Study, out ViewerTokenGate.Grant second, out _));
+        Assert.Equal(ViewerTokenGate.Grant.ViewerToken, first);
+        Assert.Equal(ViewerTokenGate.Grant.ViewerToken, second);
+
+        // The window still closes: reuse is bounded by expiry, not unlimited.
+        string expired = Mint(Study, DateTime.UtcNow.AddHours(-2), 1);
+        Assert.False(ViewerTokenGate.TryAuthorise(expired, options, Study, out _, out _));
+    }
+
+    [Fact]
     public void ViewerToken_CannotOpenADifferentStudy()
     {
         GatewayOptions options = Options();

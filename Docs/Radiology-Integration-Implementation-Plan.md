@@ -354,7 +354,7 @@ public class IntegrationRadiologyController : CommonController
 
 ### 9.2 Viewer access
 
-`POST /api/RadiologyStudies/{studyUid}/viewer-token` returns a JWT bound to `(UserId, StudyInstanceUID, exp=5min, jti)`, stored in `RAD_INT_ViewerToken`. The browser sends it to DICOMweb; RIG validates signature, expiry, single-use and study scope, then proxies QIDO/WADO **using its own PACS credentials**. Consequence: PHI-bearing PACS URLs and credentials never reach the client, and every image access is attributable.
+`POST /api/RadiologyStudies/{studyUid}/viewer-token` returns a JWT bound to `(UserId, StudyInstanceUID, exp=5min, jti)`, stored in `RAD_INT_ViewerToken`. The browser sends it to DICOMweb; RIG validates signature, expiry and study scope, then proxies QIDO/WADO **using its own PACS credentials**. Consequence: PHI-bearing PACS URLs and credentials never reach the client, and every image access is attributable. **Correction 2026-12-23:** single use was planned here, was implemented as a redemption method with no caller, and is therefore not a property of the running system; the method has been deleted and a viewer token is reusable until it expires (see 09-security-and-audit.md). Single use could not be wired as written either: one viewer page load makes four reads with the same token, plus one per image clicked.
 
 ### 9.3 Transport and storage
 

@@ -221,8 +221,13 @@ Properties that matter operationally:
 
 - **Study scope is checked at verification.** A valid token for another study is refused, not warned
   about — the token is the last thing between a browser and a patient's images.
-- **Single use is enforced by the UPDATE** (`... WHERE Jti = @p AND ConsumedOn IS NULL`), not by a
-  read-then-write, so two concurrent requests cannot both redeem one grant.
+- **The token is reusable until it expires — corrected 2026-12-23.** This list used to promise
+  single use enforced by `UPDATE ... WHERE Jti = @p AND ConsumedOn IS NULL`. That statement was
+  implemented but never called, so the promise was not kept by the running system, and the method has
+  now been deleted. It cannot be wired as written: one viewer page load makes four reads with the
+  same token (metadata, series, instances, one rendered frame) plus one per image clicked, so
+  consuming on first use would break the page. `RAD_INT_ViewerToken.ConsumedOn` is reserved and stays
+  null. Judge a token by its lifetime, not by a use count: 5 minutes default, 60 ceiling.
 - **Fail closed on configuration**: a missing or short signing key refuses the token instead of
   skipping the signature check.
 - **Default lifetime 5 minutes, hard ceiling 60**, with 30 seconds of tolerated skew.

@@ -290,7 +290,7 @@ namespace DanpheEMR.Contracts.Radiology
         /// <summary>Why it failed; null when valid.</summary>
         public string Failure { get; private set; }
 
-        /// <summary>Token id recorded by the EMR, for single use and revocation.</summary>
+        /// <summary>Token id recorded by the EMR when it issued this token, for tracing.</summary>
         public Guid Jti { get; private set; }
 
         /// <summary>User the token was issued to.</summary>

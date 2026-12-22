@@ -95,8 +95,18 @@ namespace DanpheEMR.RadiologyIntegration
 
         /// <summary>
         /// Mints a short-lived token that opens exactly one indexed study, and records it so the grant
-        /// can be traced and consumed once.
+        /// is attributable afterwards.
         /// </summary>
+        /// <remarks>
+        /// The token is a bearer credential valid until it expires, not a one-shot ticket. That is a
+        /// deliberate limit of the design rather than an oversight: the viewer needs several reads to
+        /// fill one page (study metadata, series, instances, one rendered frame per image clicked), so a
+        /// token that died on first use would break the page it exists to serve. Single use was once
+        /// intended here and enforced by a redemption call; that call had no caller, the enforcement
+        /// never existed in the running system, and the path was removed rather than left looking like a
+        /// guarantee. What the gateway does enforce is signature, expiry and study scope — see
+        /// <c>ViewerTokenGate</c>.
+        /// </remarks>
         /// <param name="studyInstanceUid">Study the token will open; must already be indexed.</param>
         /// <param name="userId">User the grant is for.</param>
         /// <param name="issuerIp">Caller's address, recorded for attribution.</param>
@@ -108,19 +118,6 @@ namespace DanpheEMR.RadiologyIntegration
             string issuerIp,
             int ttlMinutes,
             string signingKey);
-
-        /// <summary>
-        /// Verifies a viewer token and consumes it, so the same grant cannot be replayed.
-        /// </summary>
-        /// <param name="token">Token presented by the viewer.</param>
-        /// <param name="studyInstanceUid">Study actually being requested.</param>
-        /// <param name="signingKey">Shared key.</param>
-        /// <param name="nowUtc">Current time, injected so expiry is testable.</param>
-        ViewerTokenRedemptionDto RedeemViewerToken(
-            string token,
-            string studyInstanceUid,
-            string signingKey,
-            DateTime nowUtc);
 
         /// <summary>Open entries in the unmatched-study worklist, oldest first.</summary>
         /// <param name="take">Maximum rows to return; clamped to 1..200.</param>

@@ -204,7 +204,11 @@ BEGIN
         StudyInstanceUID NVARCHAR(64) NOT NULL,
         IssuedOn         DATETIME2    NOT NULL CONSTRAINT DF_RAD_INT_ViewerToken_IssuedOn DEFAULT (SYSUTCDATETIME()),
         ExpiresOn        DATETIME2    NOT NULL,
-        ConsumedOn       DATETIME2    NULL,   -- single use: set once, never cleared
+        -- Reserved, always NULL. Left from an abandoned single-use design: a viewer token must serve
+        -- several reads to fill one viewer page, so nothing consumes it. See the entity remarks in
+        -- InterfaceEntities.cs and 00-handoff.md section 8.19. Dropping the column is optional and
+        -- needs no application change if it is done.
+        ConsumedOn       DATETIME2    NULL,
         IssuerIp         NVARCHAR(64) NULL,
         CreatedBy        INT          NULL,
         CreatedOn        DATETIME2    NULL,

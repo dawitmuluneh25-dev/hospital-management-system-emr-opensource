@@ -32,8 +32,15 @@ modification of the existing auth flow.
 
 - `POST /api/RadiologyStudies/{studyUid}/viewer-token` returns a JWT bound to
   `(UserId, StudyInstanceUID, exp≈5 min, jti)`, recorded in `RAD_INT_ViewerToken`.
-- RIG validates signature, expiry, single-use (`ConsumedOn`) and study scope. A token for study A
-  requesting study B is `403`.
+- RIG validates signature, expiry and study scope. A token for study A requesting study B is `403`.
+- **Not single use, and not revocable — corrected 2026-12-23.** This section used to claim RIG
+  validated `ConsumedOn`. It never did: the redemption method existed and had no caller, so the
+  property was stated in comments and absent from the running system. The method has been deleted.
+  A viewer token is a bearer credential for one study, reusable until it expires. Single use was
+  abandoned rather than wired for a structural reason: one viewer page load costs four reads with the
+  same token (metadata, series, instances, one rendered frame) plus one per image clicked, so a token
+  consumed on first presentation would break the page it exists to serve. Revocation is likewise not
+  implemented; `RAD_INT_ViewerToken` is an attribution record, not a denylist.
 - Consequence: PACS URLs and PACS credentials never reach the client, and every image access is
   attributable to a user.
 - Issuance is itself audited. Repeated issuance for the same study in a short window is a signal,
@@ -110,5 +117,5 @@ controllers is safe and additive; adding it to legacy ones is a behaviour change
 | Malicious modality sending studies for a wrong patient | Identity resolution, unmatched queue, no name/DOB fuzzy match |
 | Log-based PHI leak during incident response | Redaction policy enforced in code, asserted by tests |
 | Replay of an outbound ORM | Unique `IdempotencyKey` in `RAD_INT_Outbox`, dedupe at the receiver |
-| Stale token used after role revocation | Short token lifetime, `ConsumedOn` single use, revocation check on issue |
+| Stale token replayed after a role change | Short token lifetime (5 min default, 60 min ceiling) is the only control today. Single use was never enforced and revocation does not exist — see the correction in the viewer-token section. Residual risk: anyone holding a live token reads that one study until it expires |
 | PACS reachable from the browser | Viewer network only, RIG proxy, no PACS host in client config |

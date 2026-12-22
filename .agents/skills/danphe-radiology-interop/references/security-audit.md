@@ -32,8 +32,11 @@ modification of the existing auth flow.
 
 - `POST /api/RadiologyStudies/{studyUid}/viewer-token` returns a JWT bound to
   `(UserId, StudyInstanceUID, exp≈5 min, jti)`, recorded in `RAD_INT_ViewerToken`.
-- RIG validates signature, expiry, single-use (`ConsumedOn`) and study scope. A token for study A
-  requesting study B is `403`.
+- RIG validates signature, expiry and study scope. A token for study A requesting study B is `403`.
+- **Correction, 2026-12-23: single use was never enforced.** The redemption method existed with no
+  caller and has been deleted; a viewer token is reusable until it expires. One viewer page load
+  needs four reads with the same token, so single use is incompatible with the page it would protect.
+  Revocation is also not implemented — `RAD_INT_ViewerToken` is an attribution record, not a denylist.
 - Consequence: PACS URLs and PACS credentials never reach the client, and every image access is
   attributable to a user.
 - Issuance is itself audited. Repeated issuance for the same study in a short window is a signal,
@@ -110,5 +113,5 @@ controllers is safe and additive; adding it to legacy ones is a behaviour change
 | Malicious modality sending studies for a wrong patient | Identity resolution, unmatched queue, no name/DOB fuzzy match |
 | Log-based PHI leak during incident response | Redaction policy enforced in code, asserted by tests |
 | Replay of an outbound ORM | Unique `IdempotencyKey` in `RAD_INT_Outbox`, dedupe at the receiver |
-| Stale token used after role revocation | Short token lifetime, `ConsumedOn` single use, revocation check on issue |
+| Stale token replayed after a role change | Short token lifetime only (5 min default, 60 min ceiling). Single use was never enforced and revocation does not exist — corrected 2026-12-23 |
 | PACS reachable from the browser | Viewer network only, RIG proxy, no PACS host in client config |
