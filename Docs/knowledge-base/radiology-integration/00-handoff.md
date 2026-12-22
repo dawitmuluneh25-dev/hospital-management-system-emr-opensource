@@ -1340,11 +1340,15 @@ carries `IntegrationTokenConfig:SigningKey` — the key the EMR signs viewer tok
 them against — plus the gateway address and the legacy viewer template. Nothing prevented it from being
 committed; it was simply untracked because no one had run `git add -A`. `.gitignore` now names that file and
 `outputs/` (lab captures: evidence, not source), with the reason written beside each rule. Checked before
-writing the rule: `git log --all` finds no commit on any ref touching that path, and the key string appears at
-none of the four ref tips. That is path-level and tip-level absence, not proof that no deleted blob ever held the
-string — a full-history pickaxe over the key was started and **had not finished when this was written**, so the
-transient-blob case stays open until it does. If it does find one, the answer is a history rewrite and key
-rotation, not a `.gitignore` rule.
+writing the rule: `git log --all` finds no commit on any ref touching that path, the key string appears at none of
+the four ref tips, and a full-history pickaxe (`git log --all -S"RIG-LAB-VIEWER-SIGNING-KEY-0123456789"`, 709
+seconds over every commit on every ref) returned **no commits**. So the string never entered a blob that a commit
+added, which covers the deleted-blob case a tip-level check cannot see. The pickaxe's only output was stderr noise
+from the repository's binary `.docx` fixtures and a "exhaustive rename detection was skipped" warning — that
+warning affects diff display, not whether a string's occurrence count changed, so it does not weaken the result.
+
+Had it found one, the answer would have been a history rewrite and key rotation, not a `.gitignore` rule: ignoring
+a file forward does nothing about a blob already in the object database.
 
 **2. Viewer tokens claimed single use and had none.** `RedeemViewerToken` implemented single use correctly — a
 conditional `UPDATE RAD_INT_ViewerToken SET ConsumedOn = @p0 WHERE Jti = @p1 AND ConsumedOn IS NULL AND
@@ -1387,7 +1391,7 @@ table is an attribution record, not a denylist.
 |---|---|
 | Gateway suite | **230 passed, 0 failed** — 229 before, plus `ViewerToken_IsReusableWithinItsLifetime` |
 | Deletion | 56 lines removed from `RadiologyIntegrationService.cs`, no remaining reference to `RedeemViewerToken`, `ViewerTokenRedemptionDto` or `ConsumedOn` outside the reserved-column documentation |
-| Key exposure | `git log --all` finds **no commit on any ref** touching that path (also checked as `*appsettings.Development.json` under any directory); `git grep -I` for the key string is clean at all four ref tips (`master`, `origin/HEAD`, `origin/master`, `pre-radiology`) |
+| Key exposure | `git log --all` finds **no commit on any ref** touching that path (also checked as `*appsettings.Development.json` under any directory); `git grep -I` for the key string is clean at all four ref tips (`master`, `origin/HEAD`, `origin/master`, `pre-radiology`); full-history pickaxe `git log --all -S"RIG-LAB-VIEWER-SIGNING-KEY-0123456789"` returned **no commits** in 709 s — the deleted-blob case is covered, not assumed |
 | Ignore rule | `git check-ignore -v` matches both paths (`.gitignore:66`, `.gitignore:70`) |
 | EMR build | **0 Errors**, 12,183 warnings (all pre-existing `CS1587`), 9m44s |
 | Live, after the deletion | signed in as `admin` → landed on `/radiology/studies` → viewer page `200`, 14,039 bytes, issued a 163-character token; **two identical reads with that token both `200`** (378 bytes each); a different study `401`; a search `401`; gateway `Healthy`, `viewer.failures=0` |
