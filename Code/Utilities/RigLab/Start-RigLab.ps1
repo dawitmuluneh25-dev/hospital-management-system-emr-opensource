@@ -26,7 +26,10 @@ param(
     [int]$EmrPort = 5099,
     [int]$GatewayPort = 8081,
     [int]$ArchivePort = 8099,
-    [int]$TimeoutSeconds = 120
+    # The EMR is a net461 application with a large EF model: on this machine /Account/Login can take well
+    # over two minutes to answer once the process is up, and a wait that expires first reports NOT READY for
+    # a stack that is fine.
+    [int]$TimeoutSeconds = 300
 )
 
 $ErrorActionPreference = 'Stop'
@@ -107,8 +110,10 @@ else {
     $env:Gateway__Viewer__PacsDicomWebBaseUrl = "http://127.0.0.1:$ArchivePort/rs"
     $env:Gateway__Viewer__AllowCleartext = 'true'
     $env:Gateway__Viewer__AllowedOrigins__0 = $emrBaseUrl
-    # A lab reads one study from one browser; the operator token is not needed, and a viewer token is
-    # what the page actually presents.
+    # The page reads with a viewer token, but ViewerOptions still requires an operator token when the proxy
+    # is on, and it is right to: the setting is what stops an unauthenticated proxy to patient images from
+    # being a configuration away. Left unset, /health reports the problem on every start.
+    $env:Gateway__Viewer__ApiToken = 'RIG-LAB-OPERATOR-TOKEN-0123456789ABCDEF'
     $env:Gateway__Dicom__Enabled = 'false'
     $env:Gateway__Pacs__Enabled = 'false'
     $env:Gateway__Mwl__Enabled = 'false'

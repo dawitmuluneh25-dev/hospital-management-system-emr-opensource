@@ -576,6 +576,15 @@ Two server-rendered pages, both additive: no legacy radiology route, view or con
 | `IntegrationTokenConfig:ViewerTokenLifetimeMinutes` | `10` | Requested lifetime per grant; the codec clamps it to 1..60, so this is a preference, not a boundary |
 | `Gateway:Viewer:AllowedOrigins` | `[]` | Origins allowed to call the proxy from a browser. **Empty means same origin only.** The EMR page is served from the EMR origin and fetches the gateway origin, so unless both sit behind one host this must name the EMR (`http://127.0.0.1:5099` in the lab). Entries are `scheme://host[:port]` with no path, no query, at most 10 |
 
+| `RadiologyViewer:LegacyViewerUrlTemplate` | *(empty)* | The hospital's legacy-viewer URL shape, with `{studyInstanceUid}` and/or `{accession}`. Empty means the legacy rows stay labelled and get no link. `http(s)` only; a template with no placeholder, or one left unfilled, is refused rather than guessed |
+
+**The image route.** The page shows an image through `…/instances/{instance}/rendered` on the gateway, which
+returns one `image/png`/`image/jpeg`. That endpoint is a **dcm4chee extension**, not WADO-RS proper — the
+standard alternative is `frames/{n}`, which returns multipart DICOM that a browser cannot display without a
+JS decoder. Both routes are proxied; only `rendered` is what this page consumes. The token travels in an
+`Authorization` header and the response becomes a blob URL, because an `<img src>` cannot carry a header and
+a token in a query string would be written into browser history and server logs.
+
 **Why `AllowedOrigins` exists.** It was added after the first browser read of a study: the gateway answered
 `200` with DICOM JSON to the same URL from a terminal, and the page showed `Failed to fetch`, because a
 cross-origin `fetch` with an `Authorization` header needs a preflight and the gateway sent no CORS headers.

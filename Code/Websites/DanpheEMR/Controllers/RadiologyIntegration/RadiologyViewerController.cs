@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using DanpheEMR.Contracts.Radiology;
 using DanpheEMR.RadiologyIntegration;
 using Microsoft.AspNetCore.Mvc;
@@ -53,6 +54,10 @@ namespace DanpheEMR.Controllers.RadiologyIntegration
             ViewData["Study"] = study ?? string.Empty;
             ViewData["GatewayUrl"] = (_configuration["RadiologyViewer:GatewayUrl"] ?? "http://127.0.0.1:8081").TrimEnd('/');
             ViewData["Token"] = string.Empty;
+            // Empty when the hospital has not described its legacy viewer's URL shape; the page then shows
+            // the legacy row without a link rather than a link that cannot resolve.
+            ViewData["LegacyTemplate"] = _configuration["RadiologyViewer:LegacyViewerUrlTemplate"] ?? string.Empty;
+            ViewData["Priors"] = new List<StudyIndexDto>();
 
             if (string.IsNullOrWhiteSpace(study))
             {
@@ -86,6 +91,22 @@ namespace DanpheEMR.Controllers.RadiologyIntegration
 
                 ViewData["Token"] = token.Token;
                 ViewData["ExpiresOn"] = token.ExpiresOn.ToString("u");
+
+                // Priors are a convenience beside the study, not part of opening it: if the index cannot be
+                // read, the study still opens and the section says why it is empty.
+                try
+                {
+                    ViewData["Priors"] = _service.ListPriors(study.Trim(), 10);
+                }
+                catch (RadiologyIntegrationDisabledException ex)
+                {
+                    ViewData["PriorsNote"] = "Priors are switched off on this server (" + ex.FlagKey + ").";
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(ex, "Priors could not be read for study {Study}.", study);
+                    ViewData["PriorsNote"] = "Priors could not be read: " + ex.Message;
+                }
             }
             catch (RadiologyIntegrationDisabledException ex)
             {

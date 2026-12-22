@@ -75,6 +75,25 @@ namespace DanpheEMR.RadiologyIntegration
         StudySearchResultDto SearchStudies(StudySearchQueryDto query);
 
         /// <summary>
+        /// Earlier studies of the same patient, newest first, excluding the study being read.
+        /// </summary>
+        /// <param name="studyInstanceUid">The study on screen.</param>
+        /// <param name="take">Maximum priors; clamped to 1..20, 0 means 10.</param>
+        /// <remarks>
+        /// <para>
+        /// Radiology is a comparison discipline: a report on today's chest is written against last year's.
+        /// Without this the viewer shows one study and the radiologist goes back to the legacy screens to
+        /// find the prior, which is exactly the workflow the new viewer is meant to replace.
+        /// </para>
+        /// <para>
+        /// Matching is on the exact <c>PatientId</c> recorded in the index — no fuzzy matching, for the same
+        /// reason the unmatched queue has none: a wrong-patient prior is worse than no prior. A study with
+        /// no patient on record returns an empty list rather than guessing from demographics.
+        /// </para>
+        /// </remarks>
+        IList<StudyIndexDto> ListPriors(string studyInstanceUid, int take);
+
+        /// <summary>
         /// Mints a short-lived token that opens exactly one indexed study, and records it so the grant
         /// can be traced and consumed once.
         /// </summary>

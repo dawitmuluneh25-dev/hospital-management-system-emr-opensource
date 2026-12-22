@@ -1275,3 +1275,57 @@ transition between the landing screenshot and the click, and re-performed the cl
 click receipt stands but the transition is unexplained. And the login POST was exercised several times in a
 row; the controller's `LoginRateLimit` (5 per window) did not trigger, which is worth knowing but is not a
 load test.
+
+### 8.18 Phase 3 finished: pixels, priors, and the legacy link (2026-12-22)
+
+The three items left on the Phase 3 list are built and proven. A radiologist can now find a study, open it,
+see an image, and jump to that patient's earlier work — with the legacy viewer reachable for studies the new
+route cannot read.
+
+**1. Image display.** Nothing had ever fetched a pixel through the proxy. The new route is
+`…/instances/{instance}/rendered` on the gateway: one `image/png` (or `image/jpeg`) instead of the multipart
+DICOM that `frames` returns and a browser cannot decode without a JS decoder. `rendered` is a **dcm4chee
+extension, not WADO-RS proper** — that is why it is a separate route, and why the plan's D2 choice of
+dcm4chee Arc matters here. The page walks study → series → instances → image and keeps the token in an
+`Authorization` header, turning the response into a blob URL: a credential in an `<img src>` query string
+would be written into history, proxy logs and referrers.
+
+**2. Priors.** `ListPriors(studyInstanceUid, take)`: same patient by exact `PatientId`, the study on screen
+excluded, newest first, 1..20 with 10 by default. Empty — never "everything" — for a study with no patient on
+record, because an empty id matching the whole index is the worst answer available. Rendered beside the study
+with a *Compare here* link for indexed PACS priors.
+
+**3. Legacy coexistence, the link half.** `LegacyViewerLink.Build(template, uid, accession)` against
+`RadiologyViewer:LegacyViewerUrlTemplate`. The legacy viewer's URL shape belongs to the hospital — this
+repository builds its query strings in the browser, so there is no server-side contract to copy and inventing
+one would open the wrong study plausibly. The template is configuration; both pages use it; four bad shapes
+are refused rather than guessed (blank, no placeholder, non-http(s) scheme, placeholder left unfilled).
+
+**Evidence.**
+
+| Gate | Result |
+|---|---|
+| Smoke harness | **`RESULT: PASS (100 checks)`** — 13 new: priors exclude the current study, order newest first, honour the limit, never cross patients, empty for unlinked and unknown; legacy link substitutes, escapes, and refuses four bad shapes |
+| Gateway suite | **229 passed, 0 failed** — one new case pinning the `rendered` URL composition |
+| EMR build | **0 Errors** (243 pre-existing warnings) |
+| Stub archive | serves series, instances and an 11,844-byte PNG; a pixel now exists to fetch |
+| Browser, study list | legend row RAD-00008877 renders `Open in legacy viewer` → `http://127.0.0.1:5098/DanpheApp/index.html#/radiology/viewer?study=9.9.9.77.2` |
+| Browser, viewer | Series `CT · AXIAL 5MM (3)` and `CT · SCOUT (1)`; Images `Instance 1..3`; `#imageHolder img` present with `naturalWidth 240`, `naturalHeight 240`, `complete: true`, `src` a `blob:` URL; note `Rendered 240 x 240 from the archive, series …, instance …1.1.1` |
+| Browser, instance switch | clicking *Instance 3* reloads the image and the note names instance `…1.1.3`; no error text in any panel |
+| Browser, priors | one row `RAD-00008877 · MR · MR BRAIN · LEGACY_DB · Open in legacy viewer` with the same legacy href |
+
+**Two defects found by building it, not by reading it.**
+
+- The launcher left `Gateway:Viewer:ApiToken` unset, so every start reported `Unhealthy` with *"an
+  unauthenticated proxy to patient images is not acceptable"*. That validation is right and stays; the
+  launcher was wrong, and now sets a lab operator token.
+- The launcher's 120-second readiness window expired before this net461 application answered
+  `/Account/Login`, printing `NOT READY … emr=False` for a stack that was fine. Raised to 300 seconds, with
+  the reason recorded in the script.
+
+**What is still not done in this phase.** The study list and tabs inside the SPA remain blocked on a working
+Angular 7 build (`wwwroot/DanpheApp` has no `index.html`, no bundles, an empty `dist/`). The image stage is a
+single rendered frame per instance — scrolling, windowing, measurement and a cine stack are a viewer
+component (Cornerstone), not this page; the plan's D3 keeps Cornerstone for legacy studies and does not ask
+this page to replace it. `<img>` also cannot send an `Authorization` header, which is why the fetch is
+`fetch`-to-blob rather than a plain `src`.

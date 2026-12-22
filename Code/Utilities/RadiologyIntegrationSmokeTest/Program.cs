@@ -279,6 +279,9 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
                 // Phase 3: the list a radiologist searches before opening a study.
                 CheckStudySearch(connectionString, service);
 
+                // Phase 3: priors beside the study, and the legacy viewer link shape.
+                CheckPriorsAndLegacyLinks(connectionString, service);
+
                 IntegrationHealthDto health = service.GetHealth();
                 Check("health reports a reachable database", health.DatabaseReachable, string.Join("; ", health.Notes));
                 Check("health counts the indexed studies", health.StudyCount >= 2, "StudyCount=" + health.StudyCount);
@@ -840,6 +843,69 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
             }
 
             Check("the study list is refused when the index read flag is off", indexFlagRefused, "flag-off did not refuse");
+        }
+
+        /// <summary>
+        /// Phase 3, second half: priors beside the study being read, and the legacy link shape.
+        /// </summary>
+        private static void CheckPriorsAndLegacyLinks(string connectionString, RadiologyIntegrationService service)
+        {
+            Execute(connectionString,
+                "DELETE FROM dbo.RAD_INT_Study WHERE StudyInstanceUID LIKE '9.9.9.12.%';" +
+                "INSERT INTO dbo.RAD_INT_Study (StudyInstanceUID, AccessionNumber, PatientId, StudyDate, StudyDateUtc," +
+                " Modality, StudyDescription, StorageBackend, IsAvailable, CreatedOn) VALUES" +
+                " ('9.9.9.12.1', 'RAD-00009101', 'P-SMOKE-PRIOR', '20260101 08:00:00', '20260101 08:00:00', 'CT', 'CT HEAD', 'PACS', 1, GETUTCDATE())," +
+                " ('9.9.9.12.2', 'RAD-00009102', 'P-SMOKE-PRIOR', '20260201 09:00:00', '20260201 09:00:00', 'CT', 'CT HEAD', 'PACS', 1, GETUTCDATE())," +
+                " ('9.9.9.12.3', 'RAD-00009103', 'P-SMOKE-PRIOR', '20260301 10:00:00', '20260301 10:00:00', 'MR', 'MR BRAIN', 'PACS', 1, GETUTCDATE())," +
+                " ('9.9.9.12.4', 'RAD-00009104', 'P-OTHER',        '20260301 11:00:00', '20260301 11:00:00', 'CT', 'CT ABDOMEN', 'PACS', 1, GETUTCDATE());");
+
+            IList<StudyIndexDto> priors = service.ListPriors("9.9.9.12.3", 10);
+
+            Check("priors list the same patient's earlier studies, excluding the one on screen",
+                priors.Count == 2 && priors.All(p => p.StudyInstanceUID != "9.9.9.12.3") && priors.All(p => p.PatientId == "P-SMOKE-PRIOR"),
+                priors.Count + " prior(s): " + string.Join(",", priors.Select(p => p.StudyInstanceUID)));
+
+            Check("priors are newest first",
+                priors.Count == 2 && priors[0].StudyInstanceUID == "9.9.9.12.2",
+                priors.Count == 0 ? "(none)" : priors[0].StudyInstanceUID);
+
+            Check("a prior limit is applied",
+                service.ListPriors("9.9.9.12.3", 1).Count == 1,
+                service.ListPriors("9.9.9.12.3", 1).Count + " item(s) for take=1");
+
+            Check("priors never cross patients",
+                service.ListPriors("9.9.9.12.4", 10).Count == 0,
+                service.ListPriors("9.9.9.12.4", 10).Count + " item(s) for a single-study patient");
+
+            Check("an unlinked study has no priors rather than every study",
+                service.ListPriors("9.9.9.11.3", 10).Count == 0,
+                service.ListPriors("9.9.9.11.3", 10).Count + " item(s) for a study with no patient");
+
+            Check("an unknown study has no priors",
+                service.ListPriors("9.9.9.12.99", 10).Count == 0,
+                service.ListPriors("9.9.9.12.99", 10).Count + " item(s)");
+
+            // The legacy viewer's URL shape belongs to the hospital, so the only thing worth asserting is that
+            // the substitution is faithful and that a link is refused rather than guessed.
+            string byStudy = LegacyViewerLink.Build("http://legacy.example/viewer?study={studyInstanceUid}", "1.2.3.4", null);
+            Check("a legacy link substitutes the study uid", byStudy == "http://legacy.example/viewer?study=1.2.3.4", byStudy ?? "(null)");
+
+            string byAccession = LegacyViewerLink.Build("http://legacy.example/viewer?acc={accession}", null, "RAD-00000003");
+            Check("a legacy link substitutes the accession", byAccession == "http://legacy.example/viewer?acc=RAD-00000003", byAccession ?? "(null)");
+
+            string escaped = LegacyViewerLink.Build("http://legacy.example/v?a={accession}", null, "RAD 1/2");
+            Check("a legacy link escapes the value it inserts", escaped == "http://legacy.example/v?a=RAD%201%2F2", escaped ?? "(null)");
+
+            Check("no template means no legacy link", LegacyViewerLink.Build(null, "1.2.3", "RAD-1") == null, "null expected");
+
+            Check("a template without a placeholder is refused",
+                LegacyViewerLink.Build("http://legacy.example/viewer", "1.2.3", "RAD-1") == null, "null expected");
+
+            Check("a non-http legacy template is refused",
+                LegacyViewerLink.Build("javascript:alert(1){studyInstanceUid}", "1.2.3", null) == null, "null expected");
+
+            Check("a template with an unfilled placeholder is refused",
+                LegacyViewerLink.Build("http://legacy.example/v?study={studyInstanceUid}", null, null) == null, "null expected");
         }
 
         private static void Execute(string connectionString, string sql)

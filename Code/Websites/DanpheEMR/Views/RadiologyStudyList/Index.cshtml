@@ -1,5 +1,6 @@
 @model DanpheEMR.Controllers.RadiologyIntegration.StudyListView
 @using System.Globalization
+@using DanpheEMR.Contracts.Radiology
 @{
     Layout = null;
 
@@ -173,7 +174,15 @@
                             }
                             else if (isLegacy)
                             {
-                                <span class="muted">legacy &mdash; opens in the old viewer</span>
+                                string legacyLink = LegacyViewerLink.Build(Model.LegacyTemplate, item.StudyInstanceUID, item.AccessionNumber);
+                                if (!string.IsNullOrEmpty(legacyLink))
+                                {
+                                    <a href="@legacyLink" target="_blank" rel="noopener">Open in legacy viewer</a>
+                                }
+                                else
+                                {
+                                    <span class="muted">legacy &mdash; opens in the old viewer</span>
+                                }
                             }
                             else if (!item.IsAvailable)
                             {

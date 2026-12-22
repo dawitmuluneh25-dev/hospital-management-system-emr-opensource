@@ -668,6 +668,20 @@ if (options.Viewer.Enabled)
                     http.Request.Headers.Accept.ToString() is { Length: > 0 } accept ? accept : "multipart/related; type=\"application/octet-stream\"")
                 : Task.FromResult(Results.Json(new { error = "A UID or the frame list is malformed." }, statusCode: StatusCodes.Status400BadRequest)));
 
+    // A rendered instance is the one read a plain <img> can display: one image/jpeg or image/png instead of
+    // the multipart DICOM a browser cannot decode without a JS decoder. `rendered` is a dcm4chee extension
+    // rather than WADO-RS proper, which is why it is its own route and not what the frames route returns.
+    app.MapGet(routeroot + "/studies/{study}/series/{series}/instances/{instance}/rendered",
+        (string study, string series, string instance, HttpContext http, DicomWebProxy proxy, ViewerState state) =>
+            DicomWebProxy.IsUid(study) && DicomWebProxy.IsUid(series) && DicomWebProxy.IsUid(instance)
+                ? ProxyAsync(
+                    http,
+                    proxy,
+                    state,
+                    new[] { "studies", study, "series", series, "instances", instance, "rendered" },
+                    http.Request.Headers.Accept.ToString() is { Length: > 0 } accept ? accept : "image/jpeg")
+                : Task.FromResult(Results.Json(new { error = "A UID is malformed." }, statusCode: StatusCodes.Status400BadRequest)));
+
     app.Logger.LogInformation(
         "Viewer read proxy mounted on {Prefix} (QIDO-RS + WADO-RS) in front of {Upstream}.",
         options.Viewer.Prefix,

@@ -1,10 +1,17 @@
+@using System.Globalization
+@using DanpheEMR.Contracts.Radiology
 @{
     Layout = null;
+
     string study = ViewData["Study"] as string ?? string.Empty;
     string gateway = ViewData["GatewayUrl"] as string ?? string.Empty;
     string token = ViewData["Token"] as string ?? string.Empty;
     string expiresOn = ViewData["ExpiresOn"] as string ?? string.Empty;
     string viewerError = ViewData["ViewerError"] as string ?? string.Empty;
+    string legacyTemplate = ViewData["LegacyTemplate"] as string ?? string.Empty;
+    string priorsNote = ViewData["PriorsNote"] as string ?? string.Empty;
+    var priors = ViewData["Priors"] as System.Collections.Generic.IList<StudyIndexDto>
+                 ?? new System.Collections.Generic.List<StudyIndexDto>();
 }
 <!DOCTYPE html>
 <html lang="en">
@@ -16,18 +23,27 @@
         body { font-family: Segoe UI, system-ui, sans-serif; margin: 0; background: #f4f6f8; color: #1f2933; }
         header { background: #12395b; color: #fff; padding: 14px 20px; }
         header h1 { font-size: 17px; margin: 0; font-weight: 600; }
-        main { padding: 20px; max-width: 980px; }
+        main { padding: 20px; max-width: 1240px; }
         .card { background: #fff; border: 1px solid #d7dee5; border-radius: 6px; padding: 16px 18px; margin-bottom: 16px; }
         .muted { color: #61708a; font-size: 13px; }
         .banner { border-left: 4px solid #c0392b; background: #fdf1f0; padding: 12px 14px; border-radius: 4px; }
         .notice { border-left: 4px solid #b7791f; background: #fdf6e3; padding: 12px 14px; border-radius: 4px; }
         table { border-collapse: collapse; width: 100%; font-size: 14px; }
         th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid #e6ebf0; vertical-align: top; }
-        th { width: 240px; color: #52606d; font-weight: 600; }
+        th { color: #52606d; font-weight: 600; }
+        .meta th { width: 240px; }
         code { background: #eef2f6; padding: 1px 5px; border-radius: 3px; font-size: 12.5px; }
         form { display: flex; gap: 8px; }
         input[type=text] { flex: 1; padding: 8px 10px; border: 1px solid #c3ccd6; border-radius: 4px; font-size: 14px; }
         button { padding: 8px 16px; border: 0; border-radius: 4px; background: #12395b; color: #fff; font-size: 14px; cursor: pointer; }
+        .row { display: flex; gap: 16px; align-items: flex-start; }
+        .row > .side { width: 320px; flex: 0 0 320px; }
+        .row > .stage { flex: 1; }
+        .pick { display: block; width: 100%; text-align: left; background: #fff; color: #1f2933; border: 1px solid #d7dee5;
+                border-radius: 4px; padding: 7px 10px; margin-bottom: 6px; cursor: pointer; font-size: 13px; }
+        .pick.active { border-color: #12395b; background: #eef3f8; font-weight: 600; }
+        .stage img { max-width: 100%; border: 1px solid #d7dee5; border-radius: 4px; background: #000; }
+        h2 { font-size: 15px; margin: 0 0 10px 0; }
     </style>
 </head>
 <body>
@@ -57,7 +73,7 @@
     else
     {
         <div class="card">
-            <table>
+            <table class="meta">
                 <tr><th>Study</th><td><code id="studyUid">@study</code></td></tr>
                 <tr><th>Gateway</th><td><code id="gateway">@gateway</code></td></tr>
                 <tr><th>Credential</th><td id="credential">
@@ -73,9 +89,90 @@
             </table>
         </div>
 
+        <div class="row">
+            <div class="side">
+                <div class="card">
+                    <h2>Study metadata</h2>
+                    <div id="result" class="muted">Reading&hellip;</div>
+                </div>
+                <div class="card">
+                    <h2>Series</h2>
+                    <div id="series" class="muted">Reading&hellip;</div>
+                </div>
+                <div class="card">
+                    <h2>Images</h2>
+                    <div id="instances" class="muted">Choose a series.</div>
+                </div>
+            </div>
+            <div class="stage">
+                <div class="card">
+                    <h2 id="imageTitle">Image</h2>
+                    <div id="imageError"></div>
+                    <div id="imageHolder" class="muted">No image loaded yet.</div>
+                    <p class="muted" id="imageNote">
+                        Rendered through the gateway from the archive. A diagnostic stack &mdash; scrolling, windowing,
+                        measurement &mdash; is a viewer component, not this page.
+                    </p>
+                </div>
+            </div>
+        </div>
+
         <div class="card">
-            <h2 style="font-size:15px;margin:0 0 10px 0;">Study metadata</h2>
-            <div id="result" class="muted">Reading&hellip;</div>
+            <h2>Priors for this patient</h2>
+            @if (!string.IsNullOrWhiteSpace(priorsNote))
+            {
+                <div class="notice">@priorsNote</div>
+            }
+            else if (priors.Count == 0)
+            {
+                <p class="muted">
+                    No earlier study for this patient in the integration index. Matching is on the exact patient id
+                    recorded with the study, so an unlinked study has no priors by design.
+                </p>
+            }
+            else
+            {
+                <table>
+                    <thead>
+                    <tr><th>Study date</th><th>Modality</th><th>Description</th><th>Accession</th><th>Stored in</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var prior in priors)
+                    {
+                        string when = prior.StudyDate.HasValue
+                            ? prior.StudyDate.Value.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+                            : "no date";
+                        string modalityText = string.IsNullOrWhiteSpace(prior.Modality) ? "\u2014" : prior.Modality;
+                        string descriptionText = string.IsNullOrWhiteSpace(prior.StudyDescription) ? "\u2014" : prior.StudyDescription;
+                        string accessionText = string.IsNullOrWhiteSpace(prior.AccessionNumber) ? "\u2014" : prior.AccessionNumber;
+                        bool isPacs = string.Equals(prior.StorageBackend, "PACS", StringComparison.OrdinalIgnoreCase);
+                        string legacyLink = LegacyViewerLink.Build(legacyTemplate, prior.StudyInstanceUID, prior.AccessionNumber);
+
+                        <tr>
+                            <td>@when</td>
+                            <td>@modalityText</td>
+                            <td>@descriptionText</td>
+                            <td>@accessionText</td>
+                            <td><code>@prior.StorageBackend</code></td>
+                            <td>
+                                @if (isPacs && prior.IsAvailable && !string.IsNullOrWhiteSpace(prior.StudyInstanceUID))
+                                {
+                                    <a href="/radiology/viewer?study=@Uri.EscapeDataString(prior.StudyInstanceUID)">Compare here</a>
+                                }
+                                else if (!string.IsNullOrEmpty(legacyLink))
+                                {
+                                    <a href="@legacyLink" target="_blank" rel="noopener">Open in legacy viewer</a>
+                                }
+                                else
+                                {
+                                    <span class="muted">no link route</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            }
         </div>
     }
 </main>
@@ -86,59 +183,158 @@
         if (!study) { return; }
 
         var gateway = document.getElementById('gateway').textContent.replace(/\/+$/, '');
-        var result = document.getElementById('result');
-        var token = @Html.Raw(string.IsNullOrEmpty(token) ? "null" : "\"" + token + "\"");
         var uid = study.textContent.trim();
+        var token = @Html.Raw(string.IsNullOrEmpty(token) ? "null" : "\"" + token + "\"");
+        var result = document.getElementById('result');
+        var seriesBox = document.getElementById('series');
+        var instancesBox = document.getElementById('instances');
+        var imageHolder = document.getElementById('imageHolder');
+        var imageError = document.getElementById('imageError');
+        var imageTitle = document.getElementById('imageTitle');
+        var imageNote = document.getElementById('imageNote');
 
-        function fail(message) {
-            result.className = 'banner';
-            result.textContent = message;
+        function fail(box, message) {
+            box.className = 'banner';
+            box.textContent = message;
         }
 
-        if (!token) { fail('No credential was issued, so the study cannot be read.'); return; }
+        function read(url, accept) {
+            return fetch(url, { headers: { 'Authorization': 'Bearer ' + token, 'Accept': accept } }).then(function (response) {
+                if (response.status === 401) { throw new Error('The gateway refused the credential (401).'); }
+                if (response.status === 502) { throw new Error('The gateway could not reach the archive (502).'); }
+                if (!response.ok) { throw new Error('The gateway answered ' + response.status + '.'); }
+                return response;
+            });
+        }
 
-        // The gateway answers 502 rather than an empty list when the archive cannot be reached; showing
-        // that distinction is the point of not smoothing it into "no data".
-        fetch(gateway + '/viewer/studies/' + encodeURIComponent(uid), {
-            headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/dicom+json' }
-        }).then(function (response) {
-            if (response.status === 401) { throw new Error('The gateway refused the credential (401).'); }
-            if (response.status === 502) { throw new Error('The gateway could not reach the archive (502).'); }
-            if (!response.ok) { throw new Error('The gateway answered ' + response.status + '.'); }
-            return response.json();
-        }).then(function (payload) {
-            var records = Array.isArray(payload) ? payload : [payload];
-            if (!records.length) { fail('The archive returned no record for this study.'); return; }
+        // DICOMweb JSON is an array of objects keyed by tag; one accessor keeps the call sites readable.
+        function tag(record, key) {
+            var item = record && record[key];
+            if (!item || !item.Value || !item.Value.length) { return ''; }
+            return item.Value[0];
+        }
 
-            var record = records[0];
-            function value(tag) {
-                var item = record[tag];
-                if (!item || !item.Value || !item.Value.length) { return ''; }
-                return item.Value[0];
-            }
+        if (!token) { fail(result, 'No credential was issued, so the study cannot be read.'); return; }
 
-            var rows = [
-                ['Patient name', value('00100010') && value('00100010').Alphabetic],
-                ['Patient ID', value('00100020')],
-                ['Study date', value('00080020')],
-                ['Modality', value('00080061')],
-                ['Accession', value('00080050')],
-                ['Description', value('00081030')]
-            ];
+        read(gateway + '/viewer/studies/' + encodeURIComponent(uid), 'application/dicom+json')
+            .then(function (response) { return response.json(); })
+            .then(function (payload) {
+                var records = Array.isArray(payload) ? payload : [payload];
+                if (!records.length) { fail(result, 'The archive returned no record for this study.'); return; }
 
-            var html = '<table>';
-            for (var i = 0; i < rows.length; i++) {
-                var label = rows[i][0];
-                var text = rows[i][1];
-                if (!text) { continue; }
-                html += '<tr><th>' + label + '</th><td>' + String(text).replace(/[<>&]/g, '') + '</td></tr>';
-            }
-            html += '</table>';
-            result.className = '';
-            result.innerHTML = html;
-        }).catch(function (error) {
-            fail(error.message);
-        });
+                var record = records[0];
+                var name = tag(record, '00100010');
+                var rows = [
+                    ['Patient name', name && name.Alphabetic],
+                    ['Patient ID', tag(record, '00100020')],
+                    ['Study date', tag(record, '00080020')],
+                    ['Modality', tag(record, '00080061')],
+                    ['Accession', tag(record, '00080050')],
+                    ['Description', tag(record, '00081030')]
+                ];
+
+                var html = '<table class="meta">';
+                for (var i = 0; i < rows.length; i++) {
+                    var text = rows[i][1];
+                    if (!text) { continue; }
+                    html += '<tr><th>' + rows[i][0] + '</th><td>' + String(text).replace(/[<>&]/g, '') + '</td></tr>';
+                }
+                html += '</table>';
+                result.className = '';
+                result.innerHTML = html;
+            })
+            .catch(function (error) { fail(result, error.message); });
+
+        function showInstance(instanceUid, label) {
+            imageError.className = '';
+            imageError.textContent = '';
+            imageTitle.textContent = label;
+
+            // The token travels in a header, so the image cannot be an <img src>: a browser will not attach
+            // one there, and putting it in the query string would write a credential into logs and history.
+            read(gateway + '/viewer/studies/' + encodeURIComponent(uid) +
+                 '/series/' + encodeURIComponent(instanceUid.series) +
+                 '/instances/' + encodeURIComponent(instanceUid.instance) + '/rendered', 'image/png')
+                .then(function (response) { return response.blob(); })
+                .then(function (blob) {
+                    var url = URL.createObjectURL(blob);
+                    imageHolder.className = '';
+                    imageHolder.innerHTML = '';
+                    var img = document.createElement('img');
+                    img.alt = 'Rendered image ' + instanceUid.instance;
+                    img.onload = function () {
+                        imageNote.textContent = 'Rendered ' + img.naturalWidth + ' x ' + img.naturalHeight +
+                            ' from the archive, series ' + instanceUid.series + ', instance ' + instanceUid.instance + '.';
+                    };
+                    img.src = url;
+                    imageHolder.appendChild(img);
+                })
+                .catch(function (error) { fail(imageError, error.message); });
+        }
+
+        function loadInstances(seriesUid) {
+            instancesBox.className = 'muted';
+            instancesBox.textContent = 'Reading\u2026';
+
+            read(gateway + '/viewer/studies/' + encodeURIComponent(uid) + '/series/' + encodeURIComponent(seriesUid) + '/instances',
+                 'application/dicom+json')
+                .then(function (response) { return response.json(); })
+                .then(function (payload) {
+                    var records = Array.isArray(payload) ? payload : [payload];
+                    if (!records.length) { instancesBox.textContent = 'This series holds no instances.'; return; }
+
+                    instancesBox.className = '';
+                    instancesBox.innerHTML = '';
+                    records.forEach(function (record, index) {
+                        var sop = tag(record, '00080018');
+                        var number = tag(record, '00200013') || String(index + 1);
+                        var button = document.createElement('button');
+                        button.type = 'button';
+                        button.className = 'pick';
+                        button.textContent = 'Instance ' + number;
+                        button.onclick = function () {
+                            Array.prototype.forEach.call(instancesBox.children, function (other) { other.className = 'pick'; });
+                            button.className = 'pick active';
+                            showInstance({ series: seriesUid, instance: sop }, 'Image \u2014 instance ' + number);
+                        };
+                        instancesBox.appendChild(button);
+                    });
+
+                    if (instancesBox.firstChild) { instancesBox.firstChild.click(); }
+                })
+                .catch(function (error) { fail(instancesBox, error.message); });
+        }
+
+        read(gateway + '/viewer/studies/' + encodeURIComponent(uid) + '/series', 'application/dicom+json')
+            .then(function (response) { return response.json(); })
+            .then(function (payload) {
+                var records = Array.isArray(payload) ? payload : [payload];
+                if (!records.length) { seriesBox.textContent = 'The archive reported no series for this study.'; return; }
+
+                seriesBox.className = '';
+                seriesBox.innerHTML = '';
+                records.forEach(function (record, index) {
+                    var seriesUid = tag(record, '0020000E');
+                    var modality = tag(record, '00080060');
+                    var description = tag(record, '0008103E');
+                    var count = tag(record, '00201209');
+
+                    var button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'pick';
+                    button.textContent = (modality ? modality + ' \u00b7 ' : '') + (description || 'series ' + (index + 1)) +
+                        (count ? ' (' + count + ')' : '');
+                    button.onclick = function () {
+                        Array.prototype.forEach.call(seriesBox.children, function (other) { other.className = 'pick'; });
+                        button.className = 'pick active';
+                        loadInstances(seriesUid);
+                    };
+                    seriesBox.appendChild(button);
+                });
+
+                if (seriesBox.firstChild) { seriesBox.firstChild.click(); }
+            })
+            .catch(function (error) { fail(seriesBox, error.message); });
     }());
 </script>
 </body>

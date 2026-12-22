@@ -56,6 +56,11 @@ namespace DanpheEMR.RadiologyIntegration
         private const int DefaultWorklistTake = 100;
         private const int MaxWorklistTake = 500;
         private const int MaxWorklistScanRows = 2000;
+
+        // Priors: the list beside the study being read. Ten is more than a comparison usually needs and
+        // few enough that the page stays a page.
+        private const int DefaultPriorsTake = 10;
+        private const int MaxPriorsTake = 20;
         private const string DefaultDestination = "RIS";
         private const string VerdictSent = "SENT";
         private const string VerdictRetry = "RETRY";
@@ -248,6 +253,47 @@ namespace DanpheEMR.RadiologyIntegration
                     Truncated = truncated,
                     Take = take
                 };
+            }
+        }
+
+        /// <inheritdoc />
+        public IList<StudyIndexDto> ListPriors(string studyInstanceUid, int take)
+        {
+            string studyUid = (studyInstanceUid ?? string.Empty).Trim();
+            if (studyUid.Length == 0)
+            {
+                return new List<StudyIndexDto>();
+            }
+
+            int pageSize = take < 1 ? DefaultPriorsTake : (take > MaxPriorsTake ? MaxPriorsTake : take);
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                EnsureEnabled(db, RadiologyFlagKeys.StudyIndexRead);
+
+                RadiologyIntegrationStudy current = db.Studies
+                    .AsNoTracking()
+                    .FirstOrDefault(s => s.StudyInstanceUID == studyUid);
+
+                // An unindexed study, or one nobody has linked to a patient yet, has no defensible prior
+                // set. Returning the whole index for an empty patient id would be the worst answer
+                // available, so that case is empty rather than "everything".
+                if (current == null || string.IsNullOrWhiteSpace(current.PatientId))
+                {
+                    return new List<StudyIndexDto>();
+                }
+
+                string patientId = current.PatientId;
+
+                return db.Studies
+                    .AsNoTracking()
+                    .Where(s => s.PatientId == patientId && s.StudyInstanceUID != studyUid)
+                    .OrderByDescending(s => s.StudyDate)
+                    .ThenByDescending(s => s.StudyIndexId)
+                    .Take(pageSize)
+                    .ToList()
+                    .Select(ToStudyIndexDto)
+                    .ToList();
             }
         }
 

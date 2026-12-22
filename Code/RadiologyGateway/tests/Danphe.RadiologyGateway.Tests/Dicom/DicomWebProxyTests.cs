@@ -32,6 +32,19 @@ public sealed class DicomWebProxyTests
     }
 
     [Fact]
+    public void BuildUrl_ComposesTheRenderedReadOfOneInstance()
+    {
+        DicomWebProxy proxy = Create(new StubHandler(HttpStatusCode.OK, "[]"));
+
+        string url = proxy.BuildUrl(
+            new[] { "studies", "1.2.3", "series", "1.2.3.1", "instances", "1.2.3.1.2", "rendered" },
+            null);
+
+        // The image route is the only read a plain <img> can consume, so its composition is worth pinning.
+        Assert.Equal(Upstream + "/studies/1.2.3/series/1.2.3.1/instances/1.2.3.1.2/rendered", url);
+    }
+
+    [Fact]
     public void BuildUrl_ForwardsOnlyTheParametersAViewerNeeds()
     {
         DicomWebProxy proxy = Create(new StubHandler(HttpStatusCode.OK, "[]"));

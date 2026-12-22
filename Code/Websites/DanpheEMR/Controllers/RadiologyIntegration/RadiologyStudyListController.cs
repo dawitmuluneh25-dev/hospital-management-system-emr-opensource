@@ -33,12 +33,17 @@ namespace DanpheEMR.Controllers.RadiologyIntegration
     public class RadiologyStudyListController : Controller
     {
         private readonly IRadiologyIntegrationService _service;
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
 
         /// <summary>Creates the controller.</summary>
         /// <param name="service">Integration service; the study index read lives there.</param>
-        public RadiologyStudyListController(IRadiologyIntegrationService service)
+        /// <param name="configuration">Configuration, for the legacy viewer URL shape.</param>
+        public RadiologyStudyListController(
+            IRadiologyIntegrationService service,
+            Microsoft.Extensions.Configuration.IConfiguration configuration)
         {
             _service = service ?? throw new ArgumentNullException(nameof(service));
+            _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         }
 
         /// <summary>
@@ -63,7 +68,10 @@ namespace DanpheEMR.Controllers.RadiologyIntegration
                 Modality = (modality ?? string.Empty).Trim(),
                 From = (from ?? string.Empty).Trim(),
                 To = (to ?? string.Empty).Trim(),
-                Items = new List<StudyIndexDto>()
+                Items = new List<StudyIndexDto>(),
+                // Empty when the hospital has not described its legacy viewer's URL shape: the row then keeps
+                // its label instead of offering a link that cannot resolve.
+                LegacyTemplate = _configuration["RadiologyViewer:LegacyViewerUrlTemplate"] ?? string.Empty
             };
 
             // Dates arrive as text so a typo is a message naming the field, not a silent default of
@@ -165,5 +173,11 @@ namespace DanpheEMR.Controllers.RadiologyIntegration
 
         /// <summary>Why the list is empty or refused, when that is known. Empty on a normal read.</summary>
         public string ListError { get; set; }
+
+        /// <summary>
+        /// Configured legacy-viewer URL shape, with <c>{studyInstanceUid}</c> / <c>{accession}</c> placeholders.
+        /// Empty means no legacy links are offered.
+        /// </summary>
+        public string LegacyTemplate { get; set; }
     }
 }
