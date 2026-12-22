@@ -9,7 +9,7 @@ repository file, so the copy hash equals the source hash).
 
 | File | Type | Source in repository | Bytes | SHA-256 (first 12) |
 |---|---|---|---|---|
-| `00-handoff.md` | authored | — | 83,558 | — |
+| `00-handoff.md` | authored | — | 84,071 | — |
 | `01-project-requirements.md` | authored | — | 5,860 | — |
 | `02-implementation-plan.md` | snapshot | `Docs/Radiology-Integration-Implementation-Plan.md` | 55,453 | `BBBEDCB67B83` |
 | `03-repository-and-stack-context.md` | authored | — | 9,486 | — |

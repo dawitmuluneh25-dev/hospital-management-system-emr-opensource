@@ -1147,8 +1147,13 @@ is now set too, so a local run behaves like a publish.
   listed with no patient; a one-day window returns that day and nothing either side; a capped page says
   it was capped; a page that holds every match is not reported as capped; the list is refused when the
   index-read flag is off.
-- EMR web application build: see the commit — the controller compiles; the view does not compile until
-  run time, which the paragraph below is about.
+- EMR web application build: **0 errors**, 12,183 warnings in 10m29s — every warning is the pre-existing
+  `CS1587` "XML comment is not placed on a valid language element" in legacy controllers, none of them in
+  the new file. `bin\Debug\net461\Views` then held **11 of 11** source views, `Account\Login.cshtml`
+  among them, which is the csproj fix above doing its job.
+- The CI gate ran on the push that carried this slice: workflow run `51122733248`, head
+  `55b67d97`, **success**. It covers the gateway, contracts and integration projects only, and the
+  emr-web-app build above is why that matters: the gate is green on code it does not compile either.
 
 **Not proven, and not claimed.** The study list has never rendered for a signed-in user. The lab admin
 credential is still unknown, so every request to `/radiology/studies` reaches the pipeline, which throws
