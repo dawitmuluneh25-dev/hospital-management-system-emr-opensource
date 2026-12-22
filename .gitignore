@@ -58,3 +58,13 @@ TestResults/
 
 # local demo captures (screenshots of a running instance)
 artifacts/
+
+# The development settings file for the web project. It carries the lab signing key for viewer
+# tokens (IntegrationTokenConfig:SigningKey), the gateway address and the legacy viewer URL
+# template. It was untracked by luck until now - one `git add -A` would have committed a key.
+# A real deployment supplies the same keys through its own configuration, so nothing is lost.
+Code/Websites/DanpheEMR/appsettings.Development.json
+
+# Lab run captures: screenshots and JSON responses used as evidence in the handoff. They are
+# proof of a run, not source, and they are regenerated whenever the lab is exercised.
+/outputs/
