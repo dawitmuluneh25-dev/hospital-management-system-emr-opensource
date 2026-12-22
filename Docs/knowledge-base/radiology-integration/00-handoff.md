@@ -1340,7 +1340,11 @@ carries `IntegrationTokenConfig:SigningKey` — the key the EMR signs viewer tok
 them against — plus the gateway address and the legacy viewer template. Nothing prevented it from being
 committed; it was simply untracked because no one had run `git add -A`. `.gitignore` now names that file and
 `outputs/` (lab captures: evidence, not source), with the reason written beside each rule. Checked before
-writing the rule: `git log --all -- <path>` is empty, so the key was never in history and no rewrite is needed.
+writing the rule: `git log --all` finds no commit on any ref touching that path, and the key string appears at
+none of the four ref tips. That is path-level and tip-level absence, not proof that no deleted blob ever held the
+string — a full-history pickaxe over the key was started and **had not finished when this was written**, so the
+transient-blob case stays open until it does. If it does find one, the answer is a history rewrite and key
+rotation, not a `.gitignore` rule.
 
 **2. Viewer tokens claimed single use and had none.** `RedeemViewerToken` implemented single use correctly — a
 conditional `UPDATE RAD_INT_ViewerToken SET ConsumedOn = @p0 WHERE Jti = @p1 AND ConsumedOn IS NULL AND
@@ -1383,9 +1387,10 @@ table is an attribution record, not a denylist.
 |---|---|
 | Gateway suite | **230 passed, 0 failed** — 229 before, plus `ViewerToken_IsReusableWithinItsLifetime` |
 | Deletion | 56 lines removed from `RadiologyIntegrationService.cs`, no remaining reference to `RedeemViewerToken`, `ViewerTokenRedemptionDto` or `ConsumedOn` outside the reserved-column documentation |
-| Key exposure | `git log --all -- Code/Websites/DanpheEMR/appsettings.Development.json` empty; no tracked file contains the key string |
+| Key exposure | `git log --all` finds **no commit on any ref** touching that path (also checked as `*appsettings.Development.json` under any directory); `git grep -I` for the key string is clean at all four ref tips (`master`, `origin/HEAD`, `origin/master`, `pre-radiology`) |
 | Ignore rule | `git check-ignore -v` matches both paths (`.gitignore:66`, `.gitignore:70`) |
 | EMR build | **0 Errors**, 12,183 warnings (all pre-existing `CS1587`), 9m44s |
+| Live, after the deletion | signed in as `admin` → landed on `/radiology/studies` → viewer page `200`, 14,039 bytes, issued a 163-character token; **two identical reads with that token both `200`** (378 bytes each); a different study `401`; a search `401`; gateway `Healthy`, `viewer.failures=0` |
 | Ignore commit | `36064cab` on `origin/master`, `git rev-list --count origin/master..HEAD` = 0 |
 
 **What this does not fix.** The token still travels in the page's HTML, so it is exposed to anything that can
@@ -1394,3 +1399,59 @@ bounds the damage but does not prevent it. The real control for that is the auth
 token, and the honest next step there is a per-page exchange rather than a longer-lived credential. CI still
 compiles only the gateway, contracts and integration projects, which is why a change like this one is proven
 here by hand and nowhere else — see §8.14.
+
+### 8.20 The EMR half of the gate: one script CI can call (2026-12-23)
+
+Every slice built since Phase 1 has been verified by hand, and the GitHub gate compiles only three projects:
+`Danphe.RadiologyGateway`, `DanpheEMR.Contracts` and `DanpheEMR.RadiologyIntegration`. The web project, the
+legacy-contract harness and the SQL-backed smoke harness are outside it, because a hosted runner has no .NET
+Framework 4.6.1 reference assemblies. This session alone, a missing `using` and a locked DLL each cost a full
+rebuild, and a regression in the web project would have stayed invisible until someone happened to run it.
+
+**What was added.**
+
+- `Code/Utilities/RigLab/Invoke-RigCiGate.ps1` — the EMR-side gate as one script: assert the 4.6.1 targeting pack
+  (naming the missing path, because that failure looks like a code error and is not), build the web project and
+  fail on any error line rather than only on the exit code, build and run the legacy-contract harness, build and
+  run the smoke harness when a connection string is available, then print a summary table and exit non-zero on
+  failure. It is one script rather than a list of workflow steps so that CI, a developer and an incident
+  responder run the same commands — "it passed locally" and "it passed in CI" cannot drift apart.
+- `.github/workflows/radiology-emr.yml` — a separate workflow with its own path filter, `runs-on: [self-hosted,
+  windows, net461]`, and a job-level `if: vars.RIG_SELF_HOSTED_READY == 'true'`. The gate matters: a job asking
+  for a runner that was never registered does not fail, it waits for hours and looks like a hung build. Until
+  the runner exists the job is **skipped, visibly**. The smoke connection string comes from a repository secret;
+  when the secret is absent the harness is skipped with that reason in the summary instead of passing silently.
+
+**Prerequisites checked, not assumed.** This machine carries the targeting pack at
+`C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.6.1\`, so the
+`TargetFrameworkRootPath` workaround contemplated in the gateway workflow (§8.14) is unnecessary, and the script
+tests that exact directory before trying to build. `MSSQL$SQLEXPRESS` is running, which is what the smoke
+harness needs; the workflow requires its own scratch database, because the harness switches the Radiology flags
+in `CORE_CFG_Parameters` and deletes rows whose study UIDs start `9.9.9`.
+
+**The first run failed, and the failure was the script's.** With the web application running, the build could not
+replace `bin\Debug\net461\*.dll`: eight `MSB3021`/`MSB3027` lines naming the assemblies and the holding process.
+Every other step passed — contract harness `RESULT: PASS (23 checks)`, smoke harness `RESULT: PASS (100 checks)`
+— so the harnesses were fine and only the compile step was blocked. The script now checks for a running
+`DanpheEMR` **before** spending ten minutes and says so by name, and if a lock appears mid-build it reports
+"file locks, not compile errors" instead of eight copy errors. This is the same class of defect this whole
+section exists to catch: the gate was right, its explanation was wrong.
+
+**Evidence.** Run with the application stopped:
+
+| Step | Outcome | Detail |
+|---|---|---|
+| 4.6.1 targeting pack | PASS | `…\.NETFramework\v4.6.1` |
+| EMR build | PASS | 0 errors, 4 warnings (incremental: the full build earlier in the session reported 12,183 pre-existing warnings) |
+| legacy contract: build | PASS | executable present |
+| legacy contract: run | PASS | `RESULT: PASS (23 checks)` — the `POST /api/Dicom` contract is unchanged |
+| smoke harness: build | PASS | executable present |
+| smoke harness: run | PASS | `RESULT: PASS (100 checks)` against SQL Express |
+| Process exit code | **0** | `GATE PASSED - every step ran` |
+
+**What this does not prove.** The workflow has never run on GitHub. No runner with the `net461` label is
+registered, so the honest description today is: a script that runs green here, plus a job deliberately disabled
+until such a runner exists. Setting `RIG_SELF_HOSTED_READY=true` before the runner is registered would turn a
+skip into a queue that never drains — the one state this design exists to avoid. Also unchanged: the gate
+builds and runs harnesses, but nothing in it starts the web application, so a view that parses only at runtime
+still depends on a human opening the page (§8.16 is that lesson, learned the hard way).

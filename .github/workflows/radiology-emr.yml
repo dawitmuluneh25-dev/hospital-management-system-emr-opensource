@@ -1,0 +1,94 @@
+# Radiology Integration — the EMR (net461) half of the gate.
+#
+# Why a separate workflow: `.github/workflows/radiology-gateway.yml` runs on a hosted Linux runner and
+# can only reach the .NET 8 gateway solution. The legacy web project, the legacy-contract harness and
+# the SQL-backed smoke harness all target .NET Framework 4.6.1, which a hosted runner does not carry.
+# Keeping the two gates in separate files means each has its own path filter: an EMR-only change runs
+# this one, a gateway-only change runs that one, and neither waits on the other's prerequisites.
+#
+# Why it is switched off by a repository variable: a job that asks for a self-hosted runner that has
+# never been registered does not fail — it waits, for hours, and looks like a hung build. Until someone
+# registers the runner, this job must be skipped, visibly, rather than queued invisibly.
+#
+# To turn it on:
+#   1. On a Windows machine with the .NET Framework 4.6.1 targeting pack, Visual Studio build tools and
+#      SQL Server (Express is enough), register a runner with the labels: self-hosted, windows, net461.
+#      Verify the pack exists at
+#        C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.6.1\mscorlib.dll
+#      — the script checks exactly that path and fails with a readable message when it is missing.
+#   2. Add a repository secret RIG_SMOKE_CONNECTION_STRING pointing at a SCRATCH database. The harness
+#      creates its own tables, switches the Radiology flags in CORE_CFG_Parameters and deletes rows whose
+#      study UIDs start 9.9.9; it must never point at a live hospital database. Without the secret the
+#      smoke harness is skipped and the summary says so — it does not silently pass.
+#   3. Set the repository variable RIG_SELF_HOSTED_READY to `true`.
+#
+# The work itself is one script, not a list of workflow steps, so the commands run in CI are the same
+# commands a person runs by hand: Code/Utilities/RigLab/Invoke-RigCiGate.ps1.
+name: Radiology EMR (net461)
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'Code/Websites/DanpheEMR/**'
+      - 'Code/Components/DanpheEMR.RadiologyIntegration/**'
+      - 'Code/Components/DanpheEMR.Contracts/**'
+      - 'Code/Utilities/LegacyDicomContractTest/**'
+      - 'Code/Utilities/RadiologyIntegrationSmokeTest/**'
+      - 'Code/Utilities/RigLab/Invoke-RigCiGate.ps1'
+      - 'Database/Incremental/**'
+      - '.github/workflows/radiology-emr.yml'
+  pull_request:
+    paths:
+      - 'Code/Websites/DanpheEMR/**'
+      - 'Code/Components/DanpheEMR.RadiologyIntegration/**'
+      - 'Code/Components/DanpheEMR.Contracts/**'
+      - 'Code/Utilities/LegacyDicomContractTest/**'
+      - 'Code/Utilities/RadiologyIntegrationSmokeTest/**'
+      - 'Code/Utilities/RigLab/Invoke-RigCiGate.ps1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radiology-emr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emr-net461:
+    name: EMR build, legacy contract and smoke
+    # Skipped, not queued, until a runner with these labels exists. See the header.
+    if: vars.RIG_SELF_HOSTED_READY == 'true'
+    runs-on: [self-hosted, windows, net461]
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Report the toolchain
+        shell: powershell
+        run: |
+          dotnet --version
+          $pack = Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.6.1\mscorlib.dll'
+          if (Test-Path $pack) { Write-Host "net461 targeting pack: $pack" }
+          else { Write-Host "::error::net461 targeting pack missing at $pack" }
+
+      - name: Run the gate
+        shell: powershell
+        env:
+          # Empty when the secret is not configured, which makes the smoke harness skip loudly rather
+          # than run against nothing.
+          RIG_SMOKE_CONNECTION_STRING: ${{ secrets.RIG_SMOKE_CONNECTION_STRING }}
+        run: |
+          .\Code\Utilities\RigLab\Invoke-RigCiGate.ps1
+
+      - name: Publish the gate log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emr-gate-log
+          path: |
+            Code/Utilities/RadiologyIntegrationSmokeTest/bin/Debug/net461/*.log
+          if-no-files-found: ignore
