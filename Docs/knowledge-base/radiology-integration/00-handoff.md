@@ -1212,3 +1212,66 @@ Angular build, unchanged and expected.
 and the Phase 3 exit criterion moves from "unverified" to "verified for the metadata read". It is still
 *not* "a radiologist reads a study": the page displays the study's metadata and links nothing to pixels,
 which remains the largest open item in the phase.
+
+### 8.17 "Both links do not open": the session gate swallowed the destination (2026-12-22)
+
+Reported after §8.16: opening `/radiology/studies` or `/radiology/viewer` in a browser did nothing. The
+application log said what happened, with no ambiguity:
+
+| Time | Request | Result |
+|---|---|---|
+| 22:06:32 | `GET /radiology/studies` | `SessionExpiredException` (`EmployeeId: 0`) → redirect to login |
+| 22:06:38 | `GET /radiology/viewer` | same, then `GET /Account/Login` |
+| 22:10:51 | `GET /radiology/studies` | same again |
+
+The routes are session-protected by design and that part is right — an anonymous request must not read
+clinical records. The defect was in the round trip, and it took three gaps in series to produce "the link
+does not open":
+
+1. **The gate discarded the destination.** `ExceptionMiddleware` redirected to a bare `/Account/Login`.
+2. **The login form had no field to carry one.** `Views/Account/Login.cshtml` posted only credentials, so
+   even a hand-written `?returnUrl=` died at the POST.
+3. **Success always went home.** `AccountController` ended on `RedirectToAction("Index","Home")`, and
+   `/Home/Index` is the SPA shell, whose bundles 404 in this checkout: a blank *"CONNECTING TO
+   DANPHEHEALTH…"*. That screen is what a user reads as a broken link.
+
+Worth recording: `Login(string returnUrl = null)` **already accepted** the parameter, and the GET already
+stored it in `ViewData["ReturnUrl"]`. Nothing ever read it. A parameter that exists and is ignored is
+worse than one that is missing, because it makes the flow look implemented.
+
+**The fix.** The destination survives a login, and only a safe destination is honoured.
+
+| File | Change |
+|---|---|
+| `Middlewares/ExceptionMiddleware.cs` | Redirect to `/Account/Login?returnUrl=<encoded path+query>` for **GET page** requests; `POST` and `/api/` keep the bare redirect, because a POST body cannot be replayed and an API call has nowhere to resume |
+| `Views/Account/Login.cshtml` | Hidden `returnUrl` field inside the existing form |
+| `Controllers/AccountController.cs` | `RedirectToLocal(returnUrl)` using `Url.IsLocalUrl`, called on successful sign-in and on the GET when a session already exists — an unchecked query-string redirect target is an open redirect |
+
+**A launcher, so this is repeatable.** `Code/Utilities/RigLab/Start-RigLab.ps1` starts the stand-in
+archive, the gateway and the EMR, is idempotent (leaves a listening port alone unless `-Force`), reads the
+signing key, issuer, audience and gateway URL from the EMR's own `appsettings.Development.json` so the two
+sides cannot disagree, and waits for `/health` and `/Account/Login` before declaring `READY`. The reason is
+not convenience: the previous launch was a dozen environment variables typed into a shell, and the failure
+mode of getting one of them wrong is a signing mismatch that looks exactly like a code defect.
+
+**Verification — scripted, then in a browser.**
+
+| Check | Result |
+|---|---|
+| Anonymous `GET /radiology/studies` | lands on `http://127.0.0.1:5099/Account/Login?returnUrl=%2Fradiology%2Fstudies` |
+| Login form content | antiforgery token 155 chars, hidden `returnUrl` = `/radiology/studies` |
+| `POST /Account/Login` with real credentials | `302`, `Location: /radiology/studies` (raw header, curl) |
+| Redirect chain end | `http://127.0.0.1:5099/radiology/studies` — **not** `/Home/Index` |
+| Signed-in `/radiology/studies` | `200`, 6,547 bytes, contains `Radiology studies` and `RAD-00000003` |
+| Signed-in `/radiology/viewer?study=…` | `200`, 5,785 bytes, contains `Radiology viewer` and `Study metadata` |
+| Fresh browser: anonymous link → login → submit | landed on `/radiology/studies` with the table; no banner |
+| Fresh browser: click **Open** on the CT row | `/radiology/viewer?study=1.2.826.0.1.3680043.10.5432.1`, metadata table `^Test` / `2505000001` / `CT` / `RAD-00000003`, no error |
+| Fresh browser: viewer URL while signed in | unchanged URL, renders, credential expiry refreshed |
+
+**Honest notes.** The launcher's own console output was not captured — it was handed to the background and
+its log came back empty — so `READY` is not quoted from the script; readiness was confirmed by direct
+probes of the three ports and by the verification above. The browser run also reported one unexplained tab
+transition between the landing screenshot and the click, and re-performed the click as a real action, so the
+click receipt stands but the transition is unexplained. And the login POST was exercised several times in a
+row; the controller's `LoginRateLimit` (5 per window) did not trigger, which is worth knowing but is not a
+load test.

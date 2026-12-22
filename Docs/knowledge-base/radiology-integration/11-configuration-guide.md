@@ -599,3 +599,27 @@ directory next to the output. The project previously copied them only into the p
 is why a Debug build served `500 — The view 'Login' was not found` on `/` and `/Account/Login`. The
 `Views\**\*` item now sets `CopyToOutputDirectory` as well as `CopyToPublishDirectory`. A publish folder
 was never affected; `dotnet run` was.
+
+### 3.15 Running the lab locally
+
+```powershell
+pwsh -File Code\Utilities\RigLab\Start-RigLab.ps1          # start whatever is not already up
+pwsh -File Code\Utilities\RigLab\Start-RigLab.ps1 -Force   # restart all three
+```
+
+Three processes: the stand-in DICOMweb archive (`:8099`), the gateway with the viewer proxy (`:8081`), and
+the EMR (`:5099`). The script reads `IntegrationTokenConfig` and `RadiologyViewer:GatewayUrl` from the EMR's
+**untracked** `appsettings.Development.json` and passes them to the gateway, so the signing key, issuer and
+audience cannot drift between the two sides — a mismatch there presents as a viewer failure, not as a
+configuration problem. It waits for `/health` and `/Account/Login` before printing `READY`, and writes each
+process's console output to `%TEMP%\rig-lab\`.
+
+`appsettings.Development.json` is not in the repository on purpose: it holds a lab signing key (at least 32
+characters, or the codec refuses to mint). A deployed site sets the same keys in its service configuration
+instead, and leaves `Gateway:Viewer:AllowedOrigins` empty when the gateway sits behind the same host as the
+EMR.
+
+One behaviour worth knowing when opening a deep link such as `/radiology/studies` while signed out: the
+session gate now sends you to `/Account/Login?returnUrl=…`, and a successful sign-in returns you to that
+page. Before that change, the destination was dropped and every deep link ended on the SPA shell, which is
+blank in a checkout with no Angular build.

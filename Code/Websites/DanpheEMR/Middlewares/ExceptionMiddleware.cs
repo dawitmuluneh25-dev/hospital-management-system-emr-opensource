@@ -155,8 +155,19 @@ namespace DanpheEMR.Middlewares
                 // Handle session expiration separately
                 if (exception is SessionExpiredException)
                 {
-                    Log.Error("DanpheSessionExpired, Hence redirecting user to login page!");
-                    context.Response.Redirect("/Account/Login");
+                    // Carry the intended destination through the login page, so a deep link survives the
+                    // session gate instead of throwing the user at the home page. Only a GET for a page is
+                    // worth resuming: an API call has nothing to return to, and a POST body cannot be
+                    // replayed by a redirect.
+                    string loginUrl = "/Account/Login";
+                    if (HttpMethods.IsGet(context.Request.Method) && !context.Request.Path.StartsWithSegments("/api"))
+                    {
+                        string destination = (context.Request.Path.Value ?? string.Empty) + (context.Request.QueryString.Value ?? string.Empty);
+                        loginUrl += "?returnUrl=" + Uri.EscapeDataString(destination);
+                    }
+
+                    Log.Error("DanpheSessionExpired, Hence redirecting user to {LoginUrl}!", loginUrl);
+                    context.Response.Redirect(loginUrl);
 
                     //Below logic is to check whether the request is for API or web URL, currently we are not checking it.
                     //if (context.Request.Headers["Accept"].ToString().Contains("application/json"))

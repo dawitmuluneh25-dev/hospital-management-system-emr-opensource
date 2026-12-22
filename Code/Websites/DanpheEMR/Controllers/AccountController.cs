@@ -160,7 +160,7 @@ namespace DanpheEMR.Controllers
             RbacUser currentUser = HttpContext.Session.Get<RbacUser>("currentuser");
             if (currentUser != null && currentUser.UserId != 0)
             {
-                return RedirectToAction("Index", "Home");
+                return RedirectToLocal(returnUrl);
             }
             //end: sud:16Jul'19-- If One user is already logged in - (check from session) - Load home index page directly.
 
@@ -219,6 +219,28 @@ namespace DanpheEMR.Controllers
             ViewData["ReturnUrl"] = returnUrl;
             return View();
         }
+
+        /// <summary>
+        /// Sends the caller back to what they asked for before the session gate stopped them.
+        /// </summary>
+        /// <param name="returnUrl">Target supplied by the caller; honoured only when it is a local path.</param>
+        /// <remarks>
+        /// A redirect target read from a query string is an open redirect if it is used unchecked, and
+        /// "log in, then land on someone else's page" is the classic form of it — so the value is checked
+        /// with <see cref="IUrlHelper.IsLocalUrl"/> and anything else falls back to the home page. Without
+        /// this, every deep link into the application ended on the home page: with the SPA shell unbuilt
+        /// that is a blank screen, which is why the two radiology pages looked like they did not open.
+        /// </remarks>
+        private IActionResult RedirectToLocal(string returnUrl)
+        {
+            if (!string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl))
+            {
+                return Redirect(returnUrl);
+            }
+
+            return RedirectToAction("Index", "Home");
+        }
+
         // POST: /Account/Login
         [RateLimitFilter(Name = "LoginRateLimit", Algorithm = "FixedWindow", MaxRequests = 5, WindowSize = 1, Message = "You must wait {n} seconds before accessing this url again.")]
         [HttpPost]
@@ -288,7 +310,7 @@ namespace DanpheEMR.Controllers
                         string replacedURL = yourRegex.Replace(url.ToString(), "password=*****");
                         ((Audit.WebApi.AuditEventWebApi)auditScope.Event).Action.RequestBody.Value = replacedURL;
                     }
-                    return RedirectToAction("Index", "Home");
+                    return RedirectToLocal(returnUrl);
                 }
                 else
                 {

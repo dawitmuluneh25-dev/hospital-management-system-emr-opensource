@@ -307,6 +307,8 @@
                                 <div class="form-wrapper">
                                     @using (Html.BeginForm("Login", "Account", FormMethod.Post))
                                     {
+                                        @* Without this the destination is lost at the form post, and every deep link ends on the home page. *@
+                                        @Html.Hidden("returnUrl", ViewData["ReturnUrl"] as string)
 
                                         <div class="form-horizontal">
 
