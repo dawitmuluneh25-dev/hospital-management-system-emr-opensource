@@ -1155,16 +1155,60 @@ is now set too, so a local run behaves like a publish.
   `55b67d97`, **success**. It covers the gateway, contracts and integration projects only, and the
   emr-web-app build above is why that matters: the gate is green on code it does not compile either.
 
-**Not proven, and not claimed.** The study list has never rendered for a signed-in user. The lab admin
-credential is still unknown, so every request to `/radiology/studies` reaches the pipeline, which throws
-`SessionExpiredException` and redirects to login before the action runs — the same wall the viewer page
-hit. Razor views in this application are compiled at run time, so a successful build says nothing about
-`Index.cshtml`; the first person to log in will be its first compiler. What *is* proven is everything
-underneath: the query against real rows, the escaping-by-default of Razor, and the route resolving to a
-controller that exists.
+**Not proven at the time of this slice.** The study list had not rendered for a signed-in user: the lab
+admin credential was unknown, so every request reached the pipeline, which threw `SessionExpiredException`
+and redirected to login before the action ran, and Razor views here are compiled at run time, so a
+successful build said nothing about `Index.cshtml`. **Both pages have since been rendered in a real
+browser — see §8.16, which also records the defect that first render exposed.**
 
 **Next in Phase 3**, unchanged: the SPA study list and tabs stay deferred while `wwwroot/DanpheApp` has
 no `index.html`, no bundles and an empty `dist/`; a working `ng build --prod` on Node 22 with Angular 7 is
 unproven and is the gate on that route. The remaining gap in the plan's exit criteria — *legacy studies
 still open in the old one* — is now at least visible in one place, because the study list labels those
 rows instead of pretending they do not exist.
+
+### 8.16 The first browser read, and the defect it found (2026-12-22)
+
+A working lab credential was supplied, so the two Phase 3 pages were finally opened in a browser. One
+worked; the other exposed a defect that no amount of terminal testing could have found.
+
+**What rendered.** Login `admin` was accepted (`302` → `/Home/Index`). `GET /Account/Login` answered
+**`200` with 12,779 bytes** — the login page itself, which had been `500 — The view 'Login' was not found`
+before the `Views` copy fix in §8.15. `/radiology/studies` rendered three rows with the coexistence rule
+visible per row: `PACS` + available → **Open**, `LEGACY_DB` → *legacy — opens in the old viewer*,
+unmatched + `LOCAL` → *unmatched* / *waiting for the archive*. Gateway `/health`: `Healthy`, no config
+problems, `viewer.enabled = true`, `emr.integrationEnabled = true`.
+
+**What failed.** `/radiology/viewer` minted its credential (*study-scoped, expires …*, a fresh token per
+load) and then showed **`Failed to fetch`** where the metadata should be. The same URL returned `200` and
+DICOM JSON from a terminal, the token was clearly being issued, and the gateway was healthy — so the fault
+was not in the proxy, the token or the archive. It was the browser's contract: a cross-origin `fetch` from
+`:5099` to `:8081` carrying `Authorization` triggers a preflight, and the gateway sent no CORS headers.
+Every prior proof of this route had been an HTTP client, and an HTTP client does not enforce CORS.
+
+**The fix.** `Gateway:Viewer:AllowedOrigins` — an origin allowlist, **empty means same-origin only**,
+`scheme://host[:port]` with no path or query, at most 10, validated at startup. The policy is applied with
+`UseWhen(Path.StartsWithSegments("/viewer"))` so the outbound-queue admin routes keep their no-CORS
+posture. Five tests cover the empty list, an origin with a port, a trailing slash, four malformed entries
+and the cap. Gateway suite: **228 passed, 0 failed**.
+
+**Evidence after the fix**, from the shell and then the browser:
+
+| Check | Result |
+|---|---|
+| `OPTIONS /viewer/studies/{uid}` with `Origin: http://127.0.0.1:5099` | `204`, `Access-Control-Allow-Origin: http://127.0.0.1:5099`, `Allow-Methods: GET`, `Allow-Headers: Authorization,Accept` |
+| `GET` same URL with that origin and a bearer token | `200`, `Access-Control-Allow-Origin` present |
+| `GET` with `Origin: http://evil.example` | `200` but **no** `Access-Control-Allow-Origin` — the server answers, the browser refuses, which is the correct division of labour |
+| `GET /admin/outbox` with an origin | no `Access-Control-Allow-Origin` — the scoping holds |
+| Browser re-read of the viewer page | metadata table rendered: `^Test`, `2505000001`, `CT`, `RAD-00000003`; fetch `200` in ~800 ms; no error banner |
+
+**Honest notes on the second capture.** It did not re-enter the login form: the session cookie from the
+first run persisted and `/Account/Login` redirected to `/Home/Index`, so the credential submission is
+proven by the first run rather than the second. The shell at `/` still shows only *CONNECTING TO
+DANPHEHEALTH…* and 404s on `runtime.js`, `polyfills.js`, `styles.js`, `vendor.js`, `main.js` — the missing
+Angular build, unchanged and expected.
+
+**What this changes about the record.** §8.15's claim that the pages had never rendered is now superseded,
+and the Phase 3 exit criterion moves from "unverified" to "verified for the metadata read". It is still
+*not* "a radiologist reads a study": the page displays the study's metadata and links nothing to pixels,
+which remains the largest open item in the phase.

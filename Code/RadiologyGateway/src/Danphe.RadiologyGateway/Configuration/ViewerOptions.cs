@@ -57,6 +57,28 @@ public sealed class ViewerOptions
     /// <summary>Largest <c>limit</c> a search may ask for; larger values are clamped (1..500).</summary>
     public int MaxResultsPerQuery { get; set; } = 100;
 
+    /// <summary>
+    /// Origins a browser may call the read endpoints from, for example <c>http://127.0.0.1:5099</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Empty means <b>same origin only</b>, which is what a deployment behind one reverse proxy needs
+    /// and what a reader should get by default. The EMR's viewer page is served from the EMR origin and
+    /// calls the gateway's origin, so unless the two are put behind one host this list must name the EMR.
+    /// </para>
+    /// <para>
+    /// This was found the only way it could be: the page fetched, the browser refused, and the study
+    /// metadata never appeared. A gateway a browser cannot call is a viewer that shows a button.
+    /// </para>
+    /// </remarks>
+    public string[] AllowedOrigins { get; set; } = Array.Empty<string>();
+
+    /// <summary>Largest number of origins accepted, so a typo cannot turn into an open proxy.</summary>
+    public const int MaxAllowedOrigins = 10;
+
+    /// <summary>Name of the CORS policy the read endpoints require.</summary>
+    public const string CorsPolicyName = "viewer-read";
+
     /// <summary>Path a search is answered on, derived from <see cref="Prefix"/>.</summary>
     public string StudiesPath => Prefix.TrimEnd('/') + "/studies";
 
@@ -128,6 +150,28 @@ public sealed class ViewerOptions
         {
             problems.Add(FormattableString.Invariant(
                 $"Gateway:Viewer:MaxResultsPerQuery must be between 1 and 500 (found {MaxResultsPerQuery})."));
+        }
+
+        if (AllowedOrigins.Length > MaxAllowedOrigins)
+        {
+            problems.Add(FormattableString.Invariant(
+                $"Gateway:Viewer:AllowedOrigins may name at most {MaxAllowedOrigins} origins (found {AllowedOrigins.Length})."));
+        }
+
+        foreach (string? origin in AllowedOrigins)
+        {
+            // A CORS origin is scheme + host + port and nothing else. Accepting a path here would make
+            // the header wrong in a way the browser silently ignores, which reads as "the proxy is
+            // broken" long after the configuration was written.
+            if (!Uri.TryCreate(origin, UriKind.Absolute, out Uri? parsed)
+                || (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps)
+                || parsed.AbsolutePath != "/"
+                || parsed.Query.Length > 0
+                || parsed.Fragment.Length > 0)
+            {
+                problems.Add(
+                    $"Gateway:Viewer:AllowedOrigins entry '{origin}' is not an origin: use scheme://host[:port] with no path.");
+            }
         }
 
         return problems;

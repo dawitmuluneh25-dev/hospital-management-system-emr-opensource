@@ -35,6 +35,23 @@ string adminUrl = builder.Configuration[$"{GatewayOptions.SectionName}:Admin:Url
 builder.WebHost.UseUrls(adminUrl);
 
 builder.Services.Configure<GatewayOptions>(builder.Configuration.GetSection(GatewayOptions.SectionName));
+
+// Cross-origin read policy for the viewer proxy. The EMR's viewer page is served from the EMR origin and
+// fetches the gateway's origin, so without this the browser refuses the response and the page shows
+// "Failed to fetch" while the gateway answers 200 to everything else — which is exactly how it failed the
+// first time it was opened in a browser. The origin list is configuration: empty means same-origin only,
+// which is what a deployment behind one reverse proxy wants.
+string[] viewerOrigins = builder.Configuration
+    .GetSection($"{GatewayOptions.SectionName}:Viewer:AllowedOrigins")
+    .Get<string[]>() ?? Array.Empty<string>();
+
+builder.Services.AddCors(cors => cors.AddPolicy(ViewerOptions.CorsPolicyName, policy =>
+{
+    policy
+        .WithOrigins(viewerOrigins)
+        .WithMethods("GET")
+        .WithHeaders("Authorization", "Accept");
+}));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ServiceTokenProvider>();
 builder.Services.AddSingleton<GatewayHealthState>();
@@ -532,6 +549,12 @@ if (options.DicomWeb.Enabled)
 if (options.Viewer.Enabled)
 {
     string routeroot = options.Viewer.Prefix.TrimEnd('/');
+
+    // Scoped to the proxy's own path base: the outbound-queue admin routes must not start answering
+    // CORS preflights just because the viewer can.
+    app.UseWhen(
+        context => context.Request.Path.StartsWithSegments(routeroot),
+        branch => branch.UseCors(ViewerOptions.CorsPolicyName));
 
     async Task<IResult> ProxyAsync(
         HttpContext http,

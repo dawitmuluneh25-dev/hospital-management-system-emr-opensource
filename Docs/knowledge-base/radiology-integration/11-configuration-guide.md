@@ -574,6 +574,13 @@ Two server-rendered pages, both additive: no legacy radiology route, view or con
 | `RadiologyViewer:GatewayUrl` | `http://127.0.0.1:8081` | Where the page sends its DICOMweb reads. Must be the gateway's base URL, **not** the archive: the gateway is what validates the viewer token |
 | `IntegrationTokenConfig:SigningKey` | *(empty)* | The same key the gateway verifies viewer tokens with. A short or missing key refuses the token rather than skipping the signature |
 | `IntegrationTokenConfig:ViewerTokenLifetimeMinutes` | `10` | Requested lifetime per grant; the codec clamps it to 1..60, so this is a preference, not a boundary |
+| `Gateway:Viewer:AllowedOrigins` | `[]` | Origins allowed to call the proxy from a browser. **Empty means same origin only.** The EMR page is served from the EMR origin and fetches the gateway origin, so unless both sit behind one host this must name the EMR (`http://127.0.0.1:5099` in the lab). Entries are `scheme://host[:port]` with no path, no query, at most 10 |
+
+**Why `AllowedOrigins` exists.** It was added after the first browser read of a study: the gateway answered
+`200` with DICOM JSON to the same URL from a terminal, and the page showed `Failed to fetch`, because a
+cross-origin `fetch` with an `Authorization` header needs a preflight and the gateway sent no CORS headers.
+The policy is scoped to the proxy's own path base, so the outbound-queue admin routes do not start
+answering preflights; the fix is a setting, not a wildcard.
 
 The study list applies its own bounds: exact filters (no `LIKE`, no prefix matching), a **half-open**
 date window compared against the study date the modality sent — `StudyDate`, not `StudyDateUtc`, so a
