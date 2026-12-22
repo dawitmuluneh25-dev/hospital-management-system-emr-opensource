@@ -229,9 +229,10 @@ Properties that matter operationally:
 - Only an **indexed** study can be given a token; a credential for an unknown UID would be a promise
   the EMR cannot keep.
 
-**Not built, on purpose:** the HTTP endpoint that hands a token to the browser. Its caller is the new
-viewer route, whose auth flow is Phase 3 design and depends on D3's viewer decision. Writing it now
-would commit to a flow nobody has agreed.
+**Superseded, 2026-12-21:** the HTTP endpoint that hands a token to the browser was deliberately left
+out of this slice, and was then built as the `radiology/viewer` page (see §3.14). The reasoning above
+held for a day; the flow it waited on is the one D3 already settled — a separate route beside the legacy
+viewer.
 ### 3.6 STOW-RS outbound (D2 unlocked this)
 
 `Gateway:Pacs:Transport` is `C-STORE` (default) or `STOW-RS`. C-STORE stays the default even though D2
@@ -557,3 +558,37 @@ meaning any caller) plus a network rule are its entire access control, and an of
 not be attempted before both exist. `C-CANCEL` is not handled explicitly because fo-dicom 5.1's C-FIND
 provider interface takes no cancellation token: a cancelling scanner closes the association and the
 enumeration stops with it.
+
+### 3.14 The Phase 3 browser surfaces (`radiology/viewer`, `radiology/studies`)
+
+Two server-rendered pages, both additive: no legacy radiology route, view or controller is modified, and
+`Dicom.dicomViewerUrl` keeps pointing at the legacy viewer.
+
+| Route | Purpose | Flag that gates it |
+|---|---|---|
+| `GET /radiology/viewer?study={uid}` | Opens exactly one study through the gateway's DICOMweb proxy | `Radiology.Integration.ViewerToken` |
+| `GET /radiology/studies` | Finds studies by patient, accession, modality or date | `Radiology.Integration.StudyIndexRead` |
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `RadiologyViewer:GatewayUrl` | `http://127.0.0.1:8081` | Where the page sends its DICOMweb reads. Must be the gateway's base URL, **not** the archive: the gateway is what validates the viewer token |
+| `IntegrationTokenConfig:SigningKey` | *(empty)* | The same key the gateway verifies viewer tokens with. A short or missing key refuses the token rather than skipping the signature |
+| `IntegrationTokenConfig:ViewerTokenLifetimeMinutes` | `10` | Requested lifetime per grant; the codec clamps it to 1..60, so this is a preference, not a boundary |
+
+The study list applies its own bounds: exact filters (no `LIKE`, no prefix matching), a **half-open**
+date window compared against the study date the modality sent — `StudyDate`, not `StudyDateUtc`, so a
+study does not move to another day — newest first, 50 rows by default and 200 at most. When more studies
+match than fit, the page says so in a banner; it never presents a capped page as the whole answer.
+
+**Coexistence is decided per row, from the index, not from hope.** Only a row that is `StorageBackend =
+PACS` **and** `IsAvailable` links into the modern viewer. A `LEGACY_DB` row is labelled *legacy — opens in
+the old viewer* and gets no link, because the DICOMweb route cannot read a legacy blob and a link to a
+`502` is worse than an honest label. A row received but not yet archived says *waiting for the archive*
+and starts linking as soon as the forwarder flips `IsAvailable`.
+
+**Deployment note — views must exist beside the binary.** This application sets
+`MvcRazorCompileOnPublish=false`, so `.cshtml` files are compiled at run time and must be in a `Views`
+directory next to the output. The project previously copied them only into the publish directory, which
+is why a Debug build served `500 — The view 'Login' was not found` on `/` and `/Account/Login`. The
+`Views\**\*` item now sets `CopyToOutputDirectory` as well as `CopyToPublishDirectory`. A publish folder
+was never affected; `dotnet run` was.

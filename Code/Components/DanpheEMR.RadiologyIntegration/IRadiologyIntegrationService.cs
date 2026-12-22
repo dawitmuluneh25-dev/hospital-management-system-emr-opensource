@@ -56,6 +56,25 @@ namespace DanpheEMR.RadiologyIntegration
         IList<StudyIndexDto> ListStudies(long afterStudyIndexId, int take);
 
         /// <summary>
+        /// Finds studies a person is looking for — by patient, accession, modality or date — newest
+        /// first, one bounded page at a time.
+        /// </summary>
+        /// <param name="query">Exact filters; an empty query means the most recent studies.</param>
+        /// <remarks>
+        /// <para>
+        /// Distinct from <see cref="ListStudies"/> on purpose. That one is a reconciliation sweep: it
+        /// walks the whole index in key order and must not miss a row. This one answers a question at a
+        /// workstation, is ordered by clinical time, and tells the caller when it had to stop
+        /// (<see cref="StudySearchResultDto.Truncated"/>) rather than quietly returning a partial list.
+        /// </para>
+        /// <para>
+        /// Unmatched studies are included. They are real images that genuinely exist, and a search that
+        /// hid them would be the reason nobody ever links them to a patient.
+        /// </para>
+        /// </remarks>
+        StudySearchResultDto SearchStudies(StudySearchQueryDto query);
+
+        /// <summary>
         /// Mints a short-lived token that opens exactly one indexed study, and records it so the grant
         /// can be traced and consumed once.
         /// </summary>

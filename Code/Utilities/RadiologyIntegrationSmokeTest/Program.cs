@@ -276,6 +276,9 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
                 // Phase 5: the modality worklist reads the requisition table the legacy screens write.
                 CheckWorklist(connectionString, service);
 
+                // Phase 3: the list a radiologist searches before opening a study.
+                CheckStudySearch(connectionString, service);
+
                 IntegrationHealthDto health = service.GetHealth();
                 Check("health reports a reachable database", health.DatabaseReachable, string.Join("; ", health.Notes));
                 Check("health counts the indexed studies", health.StudyCount >= 2, "StudyCount=" + health.StudyCount);
@@ -746,6 +749,97 @@ namespace DanpheEMR.RadiologyIntegration.SmokeTest
             }
 
             Check("the worklist is refused when its flag is off", worklistFlagRefused, "flag-off did not refuse");
+        }
+
+        /// <summary>
+        /// Phase 3: the study list that leads to the viewer. Row shapes are inserted directly rather than
+        /// registered through the service, because what is under test here is the query — ordering,
+        /// exactness of the filters, the half-open date window and the truncation flag.
+        /// </summary>
+        private static void CheckStudySearch(string connectionString, RadiologyIntegrationService service)
+        {
+            // 20260301 = 1 March 2026; written unambiguously so the check does not depend on the server's
+            // date format. UIDs start 9.9.9. so Cleanup removes them.
+            Execute(connectionString,
+                "DELETE FROM dbo.RAD_INT_Study WHERE StudyInstanceUID LIKE '9.9.9.11.%';" +
+                "INSERT INTO dbo.RAD_INT_Study (StudyInstanceUID, AccessionNumber, PatientId, StudyDate, StudyDateUtc," +
+                " Modality, StudyDescription, SeriesCount, InstanceCount, StorageBackend, IsAvailable, CreatedOn) VALUES" +
+                " ('9.9.9.11.1', 'RAD-00009001', 'P-SMOKE-SEARCH', '20260301 08:15:00', '20260301 08:15:00'," +
+                "  'CT', 'CT HEAD', 2, 40, 'PACS', 1, GETUTCDATE())," +
+                " ('9.9.9.11.2', 'RAD-00009002', 'P-SMOKE-SEARCH', '20260302 09:30:00', '20260302 09:30:00'," +
+                "  'MR', 'MR BRAIN', 4, 120, 'PACS', 1, GETUTCDATE())," +
+                " ('9.9.9.11.3', 'RAD-00009003', NULL, '20260303 10:45:00', '20260303 10:45:00'," +
+                "  'CT', 'CT ABDOMEN', 1, 60, 'LOCAL', 0, GETUTCDATE());");
+
+            StudySearchResultDto byPatient = service.SearchStudies(new StudySearchQueryDto { PatientId = "P-SMOKE-SEARCH" });
+
+            Check("a search by patient returns that patient's studies", byPatient.Items.Count == 2,
+                byPatient.Items.Count + " item(s)");
+
+            Check("the study list is ordered newest first",
+                byPatient.Items.Count == 2 && byPatient.Items[0].AccessionNumber == "RAD-00009002",
+                byPatient.Items.Count == 0 ? "(none)" : byPatient.Items[0].AccessionNumber);
+
+            StudySearchResultDto byType = service.SearchStudies(new StudySearchQueryDto { PatientId = "P-SMOKE-SEARCH", Modality = "ct" });
+
+            Check("a modality filter narrows the list, matched without case",
+                byType.Items.Count == 1 && byType.Items[0].Modality == "CT",
+                byType.Items.Count + " item(s) for ct");
+
+            StudySearchResultDto byPartialPatient = service.SearchStudies(new StudySearchQueryDto { PatientId = "P-SMOKE" });
+
+            Check("filters are exact, not a prefix or LIKE match", byPartialPatient.Items.Count == 0,
+                byPartialPatient.Items.Count + " item(s) for a partial code");
+
+            StudySearchResultDto unmatched = service.SearchStudies(new StudySearchQueryDto { AccessionNumber = "RAD-00009003" });
+
+            Check("an unmatched study is listed, with no patient",
+                unmatched.Items.Count == 1 && string.IsNullOrEmpty(unmatched.Items[0].PatientId),
+                unmatched.Items.Count == 0 ? "(none)" : "PatientId=" + (unmatched.Items[0].PatientId ?? "(null)"));
+
+            StudySearchResultDto oneDay = service.SearchStudies(new StudySearchQueryDto
+            {
+                FromDate = new DateTime(2026, 3, 2),
+                ToDate = new DateTime(2026, 3, 2)
+            });
+
+            Check("a one-day window returns that day and nothing either side",
+                oneDay.Items.Count == 1 && oneDay.Items[0].AccessionNumber == "RAD-00009002",
+                oneDay.Items.Count + " item(s): " + string.Join(",", oneDay.Items.Select(i => i.AccessionNumber)));
+
+            StudySearchResultDto capped = service.SearchStudies(new StudySearchQueryDto { Take = 1 });
+
+            Check("a capped page says it was capped",
+                capped.Truncated && capped.Items.Count == 1 && capped.Take == 1,
+                "Truncated=" + capped.Truncated + ", count=" + capped.Items.Count);
+
+            StudySearchResultDto exactPage = service.SearchStudies(new StudySearchQueryDto { PatientId = "P-SMOKE-SEARCH", Take = 2 });
+
+            Check("a page that holds every match is not reported as capped",
+                !exactPage.Truncated && exactPage.Items.Count == 2,
+                "Truncated=" + exactPage.Truncated + ", count=" + exactPage.Items.Count + " of 2 matching");
+
+            Execute(connectionString,
+                "UPDATE dbo.CORE_CFG_Parameters SET ParameterValue = '0' WHERE ParameterGroupName = 'Radiology' AND ParameterName = 'Radiology.Integration.StudyIndexRead'");
+
+            bool indexFlagRefused;
+            try
+            {
+                new RadiologyIntegrationService(connectionString, false)
+                    .SearchStudies(new StudySearchQueryDto { PatientId = "P-SMOKE-SEARCH" });
+                indexFlagRefused = false;
+            }
+            catch (RadiologyIntegrationDisabledException ex)
+            {
+                indexFlagRefused = ex.FlagKey == RadiologyFlagKeys.StudyIndexRead;
+            }
+            finally
+            {
+                Execute(connectionString,
+                    "UPDATE dbo.CORE_CFG_Parameters SET ParameterValue = '1' WHERE ParameterGroupName = 'Radiology' AND ParameterName = 'Radiology.Integration.StudyIndexRead'");
+            }
+
+            Check("the study list is refused when the index read flag is off", indexFlagRefused, "flag-off did not refuse");
         }
 
         private static void Execute(string connectionString, string sql)

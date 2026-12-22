@@ -1097,3 +1097,69 @@ survives for months.
 legacy-contract harnesses, and anything needing a real archive or database. A Windows self-hosted runner
 with the 4.6.1 targeting pack is the dependency, and it stays a comment in the workflow until that
 runner exists — an unreachable job is worse than an honest comment.
+
+### 8.15 The study list: a viewer nobody can reach is not a viewer (2026-12-22)
+
+Phase 3 shipped a page that opens one study and nothing that finds one. A deep link is not a workflow: in
+practice the only way into the new viewer was for someone to paste a DICOM UID, which means nobody would
+ever get there. This slice adds the missing half.
+
+**What is new.**
+
+| Layer | What |
+|---|---|
+| Contracts | `StudySearchQueryDto`, `StudySearchResultDto`, `StudySearchLimits` (`DefaultTake` 50, `MaxTake` 200) |
+| Service | `SearchStudies(query)` — gated by `Radiology.Integration.StudyIndexRead`, exact filters, half-open date window, newest first, `Take + 1` read to answer "was there more?" without a second `COUNT` |
+| Endpoint | nothing new: the machine surface already had the cursor (`GET api/Integration/Radiology/studies?afterId=`) and needed no second query shape |
+| Screen | `GET /radiology/studies` — `RadiologyStudyListController` + `Views/RadiologyStudyList/Index.cshtml` |
+
+**Decisions worth keeping.**
+
+- **A second query, deliberately.** `ListStudies` is the reconciliation cursor: whole index, key order,
+  must not miss a row appended while it pages. A radiologist asks a different question, in clinical time,
+  with a page that has to be bounded and has to admit when it was bounded. One method doing both would
+  pick one of those properties and be wrong for the other caller.
+- **The window is half-open.** `StudyDate >= from && StudyDate < to.AddDays(1)`. A study stamped
+  `23:59:59` on the last day is in; one stamped `00:00:00` the next day is out. Comparing against
+  `StudyDate` and not `StudyDateUtc` is the complementary choice: the column that was sent is the column
+  the screen shows, so a study cannot be filtered into a day it is not displayed in.
+- **Truncation is visible.** `Truncated` is computed from the extra row and rendered as a banner. A
+  silent cap on a clinical list is how a study is never found and then reported as missing.
+- **Unmatched studies are listed, and labelled.** They are real images. Hiding them until somebody links
+  them would guarantee nobody ever does.
+- **Coexistence is decided per row.** Only `StorageBackend = PACS` **and** `IsAvailable` gets an *Open*
+  link. `LEGACY_DB` says *legacy — opens in the old viewer*; a received-but-not-archived row says
+  *waiting for the archive*. A link that lands on the gateway's `502` would be a worse answer than a
+  label.
+
+**A deployment defect fixed on the way.** This app sets `MvcRazorCompileOnPublish=false`, so views are
+compiled at run time, and the `Views\**\*` item carried only `CopyToPublishDirectory`. A Debug build
+therefore had no `Views` directory and `/` and `/Account/Login` answered `500 — The view 'Login' was not
+found`; the earlier workaround was to copy the folder by hand into `bin\Debug\net461`. `CopyToOutputDirectory`
+is now set too, so a local run behaves like a publish.
+
+**Evidence.**
+
+- `dotnet build` of the harness chain: **succeeded, 0 warnings, 0 errors**.
+- Smoke harness against real SQL (`DampheRadIntTest`): **RESULT: PASS (87 checks)**, of which 9 are new —
+  a search by patient returns that patient's studies; the list is ordered newest first; a modality filter
+  narrows it and matches without case; filters are exact, not a prefix or `LIKE`; an unmatched study is
+  listed with no patient; a one-day window returns that day and nothing either side; a capped page says
+  it was capped; a page that holds every match is not reported as capped; the list is refused when the
+  index-read flag is off.
+- EMR web application build: see the commit — the controller compiles; the view does not compile until
+  run time, which the paragraph below is about.
+
+**Not proven, and not claimed.** The study list has never rendered for a signed-in user. The lab admin
+credential is still unknown, so every request to `/radiology/studies` reaches the pipeline, which throws
+`SessionExpiredException` and redirects to login before the action runs — the same wall the viewer page
+hit. Razor views in this application are compiled at run time, so a successful build says nothing about
+`Index.cshtml`; the first person to log in will be its first compiler. What *is* proven is everything
+underneath: the query against real rows, the escaping-by-default of Razor, and the route resolving to a
+controller that exists.
+
+**Next in Phase 3**, unchanged: the SPA study list and tabs stay deferred while `wwwroot/DanpheApp` has
+no `index.html`, no bundles and an empty `dist/`; a working `ng build --prod` on Node 22 with Angular 7 is
+unproven and is the gate on that route. The remaining gap in the plan's exit criteria — *legacy studies
+still open in the old one* — is now at least visible in one place, because the study list labels those
+rows instead of pretending they do not exist.

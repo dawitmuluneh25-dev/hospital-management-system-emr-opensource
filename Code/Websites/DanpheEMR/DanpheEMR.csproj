@@ -175,7 +175,14 @@
     <None Include="Controllers\WardSupply\WardSupplyBL.cs" />
     <None Include="Controllers\WardSupply\WardSupplyController.cs" />
     <None Include="Controllers\WardSupply\WardSupplyViewController.cs" />
+    <!--
+      Views are compiled at run time (MvcRazorCompileOnPublish is false), so the .cshtml files must be
+      beside the binary, not only inside a publish folder. Without the output copy a Debug build has no
+      Views directory at all and every view fails with "The view 'Login' was not found" - which is what
+      happened to /Account/Login on a developer machine.
+    -->
     <None Update="Views\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </None>
   </ItemGroup>

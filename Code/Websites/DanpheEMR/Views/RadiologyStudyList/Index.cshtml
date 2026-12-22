@@ -1,0 +1,195 @@
+@model DanpheEMR.Controllers.RadiologyIntegration.StudyListView
+@using System.Globalization
+@{
+    Layout = null;
+
+    string patient = Model.PatientId ?? string.Empty;
+    string accession = Model.Accession ?? string.Empty;
+    string modality = Model.Modality ?? string.Empty;
+    string from = Model.From ?? string.Empty;
+    string to = Model.To ?? string.Empty;
+    bool filtered = patient.Length > 0 || accession.Length > 0 || modality.Length > 0 || from.Length > 0 || to.Length > 0;
+    bool hasError = !string.IsNullOrWhiteSpace(Model.ListError);
+    int rowCount = Model.Items == null ? 0 : Model.Items.Count;
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Radiology studies</title>
+    <style>
+        body { font-family: Segoe UI, system-ui, sans-serif; margin: 0; background: #f4f6f8; color: #1f2933; }
+        header { background: #12395b; color: #fff; padding: 14px 20px; }
+        header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+        header p { margin: 4px 0 0 0; font-size: 12.5px; color: #c9d6e2; }
+        main { padding: 20px; max-width: 1240px; }
+        .card { background: #fff; border: 1px solid #d7dee5; border-radius: 6px; padding: 16px 18px; margin-bottom: 16px; }
+        .muted { color: #61708a; font-size: 13px; }
+        .banner { border-left: 4px solid #c0392b; background: #fdf1f0; padding: 12px 14px; border-radius: 4px; }
+        .notice { border-left: 4px solid #b7791f; background: #fdf6e3; padding: 12px 14px; border-radius: 4px; }
+        table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+        th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e6ebf0; vertical-align: top; }
+        thead th { color: #52606d; font-weight: 600; background: #f8fafc; }
+        code { background: #eef2f6; padding: 1px 5px; border-radius: 3px; font-size: 12.5px; }
+        form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+        label { display: block; font-size: 12px; color: #52606d; margin-bottom: 3px; }
+        input[type=text] { padding: 7px 9px; border: 1px solid #c3ccd6; border-radius: 4px; font-size: 13.5px; width: 150px; }
+        button { padding: 8px 16px; border: 0; border-radius: 4px; background: #12395b; color: #fff; font-size: 13.5px; cursor: pointer; }
+        a { color: #12395b; }
+        .tag { display: inline-block; font-size: 11.5px; padding: 1px 6px; border-radius: 10px; background: #eef2f6; color: #52606d; }
+        .tag-warn { background: #fdf6e3; color: #8a5a00; }
+        .tag-bad { background: #fdf1f0; color: #a03024; }
+        .actions a { font-weight: 600; }
+    </style>
+</head>
+<body>
+<header>
+    <h1>Radiology studies</h1>
+    <p>Read from the integration study index. Nothing here writes to a requisition, a report or a patient record.</p>
+</header>
+<main>
+    <div class="card">
+        <form method="get" action="/radiology/studies">
+            <div>
+                <label for="patientId">Patient code</label>
+                <input type="text" id="patientId" name="patientId" value="@patient" placeholder="2505000001" />
+            </div>
+            <div>
+                <label for="accession">Accession</label>
+                <input type="text" id="accession" name="accession" value="@accession" placeholder="RAD-00000003" />
+            </div>
+            <div>
+                <label for="modality">Modality</label>
+                <input type="text" id="modality" name="modality" value="@modality" placeholder="CT" />
+            </div>
+            <div>
+                <label for="from">From</label>
+                <input type="text" id="from" name="from" value="@from" placeholder="2026-12-01" />
+            </div>
+            <div>
+                <label for="to">To</label>
+                <input type="text" id="to" name="to" value="@to" placeholder="2026-12-22" />
+            </div>
+            <div>
+                <button type="submit">Search</button>
+            </div>
+        </form>
+        <p class="muted">
+            Filters are exact. Leave them empty for the most recent studies. Dates are hospital-local and
+            compared against the study date the modality sent, with no time-zone conversion.
+        </p>
+    </div>
+
+    @if (hasError)
+    {
+        <div class="banner"><strong>Not available.</strong> @Model.ListError</div>
+    }
+    else if (rowCount == 0)
+    {
+        <div class="card muted">
+            @if (filtered)
+            {
+                <span>No study matches those filters.</span>
+            }
+            else
+            {
+                <span>The study index is empty. Studies appear here once a modality sends one to the gateway.</span>
+            }
+        </div>
+    }
+    else
+    {
+        if (Model.Truncated)
+        {
+            <div class="notice">
+                Showing the newest @rowCount studies; more match than that. Narrow the search with a patient
+                code, an accession or a date window to see the rest.
+            </div>
+        }
+
+        <div class="card">
+            <table>
+                <thead>
+                <tr>
+                    <th>Study date</th>
+                    <th>Patient</th>
+                    <th>Accession</th>
+                    <th>Modality</th>
+                    <th>Description</th>
+                    <th>Series / images</th>
+                    <th>Stored in</th>
+                    <th></th>
+                </tr>
+                </thead>
+                <tbody>
+                @foreach (var item in Model.Items)
+                {
+                    string accessionText = string.IsNullOrWhiteSpace(item.AccessionNumber) ? "\u2014" : item.AccessionNumber;
+                    string modalityText = string.IsNullOrWhiteSpace(item.Modality) ? "\u2014" : item.Modality;
+                    string descriptionText = string.IsNullOrWhiteSpace(item.StudyDescription) ? "\u2014" : item.StudyDescription;
+                    string storageText = string.IsNullOrWhiteSpace(item.StorageBackend) ? "\u2014" : item.StorageBackend;
+                    string seriesText = item.SeriesCount.HasValue ? item.SeriesCount.Value.ToString(CultureInfo.InvariantCulture) : "\u2014";
+                    string instanceText = item.InstanceCount.HasValue ? item.InstanceCount.Value.ToString(CultureInfo.InvariantCulture) : "\u2014";
+                    bool isPacs = string.Equals(item.StorageBackend, "PACS", StringComparison.OrdinalIgnoreCase);
+                    bool isLegacy = string.Equals(item.StorageBackend, "LEGACY_DB", StringComparison.OrdinalIgnoreCase);
+
+                    <tr>
+                        <td>
+                            @if (item.StudyDate.HasValue)
+                            {
+                                <span>@item.StudyDate.Value.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)</span>
+                            }
+                            else
+                            {
+                                <span class="muted">no date</span>
+                            }
+                        </td>
+                        <td>
+                            @if (string.IsNullOrWhiteSpace(item.PatientId))
+                            {
+                                <span class="tag tag-bad">unmatched</span>
+                            }
+                            else
+                            {
+                                <code>@item.PatientId</code>
+                            }
+                        </td>
+                        <td>@accessionText</td>
+                        <td>@modalityText</td>
+                        <td>@descriptionText</td>
+                        <td>@seriesText / @instanceText</td>
+                        <td>
+                            <span class="tag">@storageText</span>
+                            @if (!item.IsAvailable)
+                            {
+                                <span class="tag tag-warn">not archived yet</span>
+                            }
+                        </td>
+                        <td class="actions">
+                            @if (!string.IsNullOrWhiteSpace(item.StudyInstanceUID) && item.IsAvailable && isPacs)
+                            {
+                                <a href="/radiology/viewer?study=@Uri.EscapeDataString(item.StudyInstanceUID)">Open</a>
+                            }
+                            else if (isLegacy)
+                            {
+                                <span class="muted">legacy &mdash; opens in the old viewer</span>
+                            }
+                            else if (!item.IsAvailable)
+                            {
+                                <span class="muted">waiting for the archive</span>
+                            }
+                            else
+                            {
+                                <span class="muted">no modern viewer route</span>
+                            }
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    }
+</main>
+</body>
+</html>

@@ -178,6 +178,80 @@ namespace DanpheEMR.RadiologyIntegration
         }
 
         /// <inheritdoc />
+        public StudySearchResultDto SearchStudies(StudySearchQueryDto query)
+        {
+            query = query ?? new StudySearchQueryDto();
+
+            // Clamped here rather than at the controller: the endpoint and the screen must not be able
+            // to disagree about how many rows "all of them" is.
+            int take = query.Take < 1
+                ? StudySearchLimits.DefaultTake
+                : (query.Take > StudySearchLimits.MaxTake ? StudySearchLimits.MaxTake : query.Take);
+
+            string patientId = (query.PatientId ?? string.Empty).Trim();
+            string accession = (query.AccessionNumber ?? string.Empty).Trim();
+            string modality = (query.Modality ?? string.Empty).Trim().ToUpperInvariant();
+
+            using (RadiologyIntegrationDbContext db = NewContext())
+            {
+                EnsureEnabled(db, RadiologyFlagKeys.StudyIndexRead);
+
+                IQueryable<RadiologyIntegrationStudy> rows = db.Studies.AsNoTracking();
+
+                if (patientId.Length > 0)
+                {
+                    rows = rows.Where(s => s.PatientId == patientId);
+                }
+
+                if (accession.Length > 0)
+                {
+                    rows = rows.Where(s => s.AccessionNumber == accession);
+                }
+
+                if (modality.Length > 0)
+                {
+                    rows = rows.Where(s => s.Modality == modality);
+                }
+
+                if (query.FromDate.HasValue)
+                {
+                    DateTime from = query.FromDate.Value.Date;
+                    rows = rows.Where(s => s.StudyDate >= from);
+                }
+
+                if (query.ToDate.HasValue)
+                {
+                    // Half-open upper bound: a study stamped 23:59:59 on the last day belongs to the
+                    // window, one stamped 00:00:00 the next day does not.
+                    DateTime toExclusive = query.ToDate.Value.Date.AddDays(1);
+                    rows = rows.Where(s => s.StudyDate < toExclusive);
+                }
+
+                // One extra row is read purely to answer "was there more?" without a second COUNT over
+                // a clinical table. Newest first, with the key as the tiebreak so paging is stable when
+                // several studies share a date.
+                List<RadiologyIntegrationStudy> page = rows
+                    .OrderByDescending(s => s.StudyDate)
+                    .ThenByDescending(s => s.StudyIndexId)
+                    .Take(take + 1)
+                    .ToList();
+
+                bool truncated = page.Count > take;
+                if (truncated)
+                {
+                    page.RemoveAt(page.Count - 1);
+                }
+
+                return new StudySearchResultDto
+                {
+                    Items = page.Select(ToStudyIndexDto).ToList(),
+                    Truncated = truncated,
+                    Take = take
+                };
+            }
+        }
+
+        /// <inheritdoc />
         public ViewerTokenDto IssueViewerToken(
             string studyInstanceUid,
             int userId,
