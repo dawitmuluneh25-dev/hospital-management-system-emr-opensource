@@ -1,0 +1,145 @@
+@{
+    Layout = null;
+    string study = ViewData["Study"] as string ?? string.Empty;
+    string gateway = ViewData["GatewayUrl"] as string ?? string.Empty;
+    string token = ViewData["Token"] as string ?? string.Empty;
+    string expiresOn = ViewData["ExpiresOn"] as string ?? string.Empty;
+    string viewerError = ViewData["ViewerError"] as string ?? string.Empty;
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Radiology viewer</title>
+    <style>
+        body { font-family: Segoe UI, system-ui, sans-serif; margin: 0; background: #f4f6f8; color: #1f2933; }
+        header { background: #12395b; color: #fff; padding: 14px 20px; }
+        header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+        main { padding: 20px; max-width: 980px; }
+        .card { background: #fff; border: 1px solid #d7dee5; border-radius: 6px; padding: 16px 18px; margin-bottom: 16px; }
+        .muted { color: #61708a; font-size: 13px; }
+        .banner { border-left: 4px solid #c0392b; background: #fdf1f0; padding: 12px 14px; border-radius: 4px; }
+        .notice { border-left: 4px solid #b7791f; background: #fdf6e3; padding: 12px 14px; border-radius: 4px; }
+        table { border-collapse: collapse; width: 100%; font-size: 14px; }
+        th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid #e6ebf0; vertical-align: top; }
+        th { width: 240px; color: #52606d; font-weight: 600; }
+        code { background: #eef2f6; padding: 1px 5px; border-radius: 3px; font-size: 12.5px; }
+        form { display: flex; gap: 8px; }
+        input[type=text] { flex: 1; padding: 8px 10px; border: 1px solid #c3ccd6; border-radius: 4px; font-size: 14px; }
+        button { padding: 8px 16px; border: 0; border-radius: 4px; background: #12395b; color: #fff; font-size: 14px; cursor: pointer; }
+    </style>
+</head>
+<body>
+<header><h1>Radiology viewer &mdash; study read through the integration gateway</h1></header>
+<main>
+    <div class="card">
+        <form method="get" action="/radiology/viewer">
+            <input type="text" name="study" placeholder="Study Instance UID, for example 1.2.826.0.1.3680043.10.5432.1"
+                   value="@study" />
+            <button type="submit">Open study</button>
+        </form>
+        <p class="muted">
+            This page reads one study through the gateway. It asks for a credential bound to that study, so it
+            cannot list other patients' work; searching belongs to an authenticated screen holding a machine
+            credential.
+        </p>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(viewerError))
+    {
+        <div class="banner"><strong>Not available.</strong> @viewerError</div>
+    }
+    else if (string.IsNullOrWhiteSpace(study))
+    {
+        <div class="card muted">Enter a Study Instance UID to open it.</div>
+    }
+    else
+    {
+        <div class="card">
+            <table>
+                <tr><th>Study</th><td><code id="studyUid">@study</code></td></tr>
+                <tr><th>Gateway</th><td><code id="gateway">@gateway</code></td></tr>
+                <tr><th>Credential</th><td id="credential">
+                    @if (string.IsNullOrEmpty(token))
+                    {
+                        <span class="muted">not issued</span>
+                    }
+                    else
+                    {
+                        <span>study-scoped, expires @expiresOn</span>
+                    }
+                </td></tr>
+            </table>
+        </div>
+
+        <div class="card">
+            <h2 style="font-size:15px;margin:0 0 10px 0;">Study metadata</h2>
+            <div id="result" class="muted">Reading&hellip;</div>
+        </div>
+    }
+</main>
+
+<script>
+    (function () {
+        var study = document.getElementById('studyUid');
+        if (!study) { return; }
+
+        var gateway = document.getElementById('gateway').textContent.replace(/\/+$/, '');
+        var result = document.getElementById('result');
+        var token = @Html.Raw(string.IsNullOrEmpty(token) ? "null" : "\"" + token + "\"");
+        var uid = study.textContent.trim();
+
+        function fail(message) {
+            result.className = 'banner';
+            result.textContent = message;
+        }
+
+        if (!token) { fail('No credential was issued, so the study cannot be read.'); return; }
+
+        // The gateway answers 502 rather than an empty list when the archive cannot be reached; showing
+        // that distinction is the point of not smoothing it into "no data".
+        fetch(gateway + '/viewer/studies/' + encodeURIComponent(uid), {
+            headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/dicom+json' }
+        }).then(function (response) {
+            if (response.status === 401) { throw new Error('The gateway refused the credential (401).'); }
+            if (response.status === 502) { throw new Error('The gateway could not reach the archive (502).'); }
+            if (!response.ok) { throw new Error('The gateway answered ' + response.status + '.'); }
+            return response.json();
+        }).then(function (payload) {
+            var records = Array.isArray(payload) ? payload : [payload];
+            if (!records.length) { fail('The archive returned no record for this study.'); return; }
+
+            var record = records[0];
+            function value(tag) {
+                var item = record[tag];
+                if (!item || !item.Value || !item.Value.length) { return ''; }
+                return item.Value[0];
+            }
+
+            var rows = [
+                ['Patient name', value('00100010') && value('00100010').Alphabetic],
+                ['Patient ID', value('00100020')],
+                ['Study date', value('00080020')],
+                ['Modality', value('00080061')],
+                ['Accession', value('00080050')],
+                ['Description', value('00081030')]
+            ];
+
+            var html = '<table>';
+            for (var i = 0; i < rows.length; i++) {
+                var label = rows[i][0];
+                var text = rows[i][1];
+                if (!text) { continue; }
+                html += '<tr><th>' + label + '</th><td>' + String(text).replace(/[<>&]/g, '') + '</td></tr>';
+            }
+            html += '</table>';
+            result.className = '';
+            result.innerHTML = html;
+        }).catch(function (error) {
+            fail(error.message);
+        });
+    }());
+</script>
+</body>
+</html>
