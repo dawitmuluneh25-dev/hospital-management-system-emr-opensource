@@ -1459,3 +1459,53 @@ until such a runner exists. Setting `RIG_SELF_HOSTED_READY=true` before the runn
 skip into a queue that never drains — the one state this design exists to avoid. Also unchanged: the gate
 builds and runs harnesses, but nothing in it starts the web application, so a view that parses only at runtime
 still depends on a human opening the page (§8.16 is that lesson, learned the hard way).
+
+### 8.21 Phase 2 discovery made runnable: a real peer, and a probe that explains itself (2026-12-23)
+
+Phase 2 has been built and unsigned for weeks. Five facts block the signature and every one of them belongs to
+the hospital: archive host and port, the two AE titles, the TLS profile, the firewall rule, and one real modality
+study. `--probe-pacs` was written to retire most of that list, but nobody had run it against a peer, and there was
+no document telling an operator what to type or how to read the answer. Both gaps are closed.
+
+**A real peer, not a mock.** `dcm4che` 5.35.2 `storescp` was started on `STORESCP:11112` and the probe was run
+against it through the same environment-variable configuration the run sheet tells an operator to use:
+
+```
+SOP class                          ImplLE   ExpLE   ExpBE    JPEG     JLS     J2K
+Verification (C-ECHO)                yes     yes     yes     yes     yes     yes
+CT Image Storage                     yes     yes     yes     yes     yes     yes
+… (7 classes)                        yes     yes     yes     yes     yes     yes
+0 failed check(s). Report: …\Logs\pacs-probe\pacs-probe-20261222T233656Z.json
+```
+
+**Two defects, both in the explanation rather than the detection.**
+
+- A refused association printed `No presentation contexts were negotiated.` and nothing else, while the actual
+  reason — `Connection failed: No connection could be made because the target machine actively refused it.` — sat
+  in the JSON unprinted. That is precisely the line an operator needs on a change window, and it was the one line
+  withheld. The console now prints the association failure followed by the three things it implies: called AE
+  title, plain DICOM versus TLS, and the port.
+- The report was announced as "written under `Logs/pacs-probe`", but `WriteReport` resolves that relative to
+  `AppContext.BaseDirectory`, not the working directory. The first reader of that message — me — went looking in
+  the wrong place. The command now prints the absolute path, `WriteReport` returns `null` when it cannot write
+  (so the caller cannot announce a file that was never filed), and it catches `UnauthorizedAccessException` as
+  well as `IOException`, because a read-only install directory fails with the first.
+
+**The run sheet** (`12-pacs-probe-run-sheet.md`) states the five facts, who supplies each, the exact command with
+environment variables so no file is edited and nothing secret is committed, and the three outcomes with real
+output: association refused, association accepted with contexts refused, and everything accepted. It also says
+plainly what the probe cannot do — it will not retire fact 5, and the DICOMweb base URL the viewer needs is a
+sixth fact on the same sheet.
+
+**Evidence.**
+
+| Gate | Result |
+|---|---|
+| Accepted peer (dcm4che storescp) | 7 SOP classes × 6 transfer syntaxes all `yes`; **exit 0**; JSON report written beside the binary |
+| Refused peer (closed port) | `Association refused: … actively refused it.` plus the three checks; **exit 1**; failure recorded in JSON |
+| Gateway suite | **230 passed, 0 failed** after the change |
+| Configuration path | `Gateway__Pacs__*` environment variables, exactly as the run sheet documents — no tracked file edited |
+
+**What this does not do.** It cannot retire the signature. Facts 1–4 can be settled in one command the hospital
+runs, or that I run the moment they supply the values; fact 5 needs a real modality and a radiologist to confirm
+the study arrived and reads correctly. Until both happen Phase 2 stays built, tested and undeployable.

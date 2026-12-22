@@ -111,12 +111,28 @@ public static class PacsProbeRunner
         }
 
         WriteTable(output, results);
-        WriteReport(pacs, results, associationFailure);
+
+        // A refused association is the answer an operator most often needs, and it used to be filed in the JSON
+        // without ever being printed: the console said "No presentation contexts were negotiated", which names
+        // the effect and hides the cause. Whoever runs this against a hospital archive gets one line explaining
+        // what the archive said, instead of a file to go digging in.
+        if (associationFailure is not null)
+        {
+            await output.WriteLineAsync("Association refused: " + associationFailure).ConfigureAwait(false);
+            await output.WriteLineAsync(
+                "  Nothing was learned about SOP classes - the archive never accepted the association. Check the " +
+                "called AE title, that the port speaks DICOM, and whether it expects TLS (Gateway:Pacs:UseTls).")
+                .ConfigureAwait(false);
+        }
+
+        string? reportPath = WriteReport(pacs, results, associationFailure);
 
         int failures = CountFailures(results, associationFailure);
 
+        // The absolute path: the file lands beside the built binary, not in the working directory, and
+        // "written under Logs/pacs-probe" sent its first reader looking in the wrong place.
         await output.WriteLineAsync(FormattableString.Invariant(
-            $"{failures} failed check(s). Report written under Logs/pacs-probe.")).ConfigureAwait(false);
+            $"{failures} failed check(s). Report: {(reportPath ?? "not written")}")).ConfigureAwait(false);
 
         return failures;
     }
@@ -186,7 +202,8 @@ public static class PacsProbeRunner
         output.WriteLine();
     }
 
-    private static void WriteReport(
+    /// <summary>Files the JSON report and returns its absolute path, or null when it could not be written.</summary>
+    private static string? WriteReport(
         DicomForwardOptions pacs,
         IReadOnlyList<ContextProbe> results,
         string? associationFailure)
@@ -217,10 +234,13 @@ public static class PacsProbeRunner
             };
 
             File.WriteAllText(path, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+            return path;
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
         {
-            // A report that cannot be filed does not change the verdict already printed.
+            // A report that cannot be filed does not change the verdict already printed, but it must not be
+            // reported as written either: the caller prints the path, and "not written" is the honest answer.
+            return null;
         }
     }
 }
